@@ -2545,3 +2545,45 @@ select {
 .auth-links {
   flex-wrap: wrap;
 }
+
+.welcome-talk {
+  padding: clamp(20px, 5vw, 31px);
+  border-bottom: 1px solid var(--line);
+}
+.welcome-card h2 {
+  font-size: 20px;
+}
+.guest-chat {
+  width: min(100%, 820px);
+  margin: 0 auto;
+  padding: clamp(20px, 5vw, 60px) clamp(14px, 4vw, 32px);
+}
+.guest-back {
+  margin-bottom: 26px;
+}
+.guest-chat .chat-history {
+  height: clamp(250px, 48dvh, 560px);
+}
+.thinking {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin: 8px 0;
+}
+.listen {
+  margin-top: 8px;
+}
+.voice-button.listening {
+  color: #e7c7ff;
+  background: #463057;
+}
+.chat-error {
+  margin-bottom: 10px;
+}
+.chat-panel .chat-note {
+  display: block;
+}
+.chat-panel .chat-note svg {
+  margin-right: 5px;
+  vertical-align: middle;
+}

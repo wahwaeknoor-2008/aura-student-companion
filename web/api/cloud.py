@@ -3,7 +3,13 @@
 import os
 from urllib.parse import parse_qs
 
+from fastapi import FastAPI
 from fastapi.responses import JSONResponse
+
+from aura_api.tutor import router as tutor_router
+
+tutor_app = FastAPI(openapi_url=None, docs_url=None, redoc_url=None)
+tutor_app.include_router(tutor_router)
 
 # Never use an ephemeral function filesystem for student accounts.
 database_url = os.getenv("DATABASE_URL") or os.getenv("POSTGRES_URL") or ""
@@ -12,25 +18,22 @@ configured = database_url.startswith(
 )
 if configured:
     os.environ["DATABASE_URL"] = database_url
-    from aura_api.main import app as api
+
+
+def account_api():
+    from aura_api.main import app
+
+    return app
 
 
 async def app(scope, receive, send):
     if scope["type"] != "http":
-        if configured:
-            await api(scope, receive, send)
-        elif scope["type"] == "lifespan":
-            while True:
-                event = await receive()
-                if event["type"] == "lifespan.startup":
-                    await send({"type": "lifespan.startup.complete"})
-                elif event["type"] == "lifespan.shutdown":
-                    await send({"type": "lifespan.shutdown.complete"})
-                    return
+        if scope["type"] == "lifespan":
+            await tutor_app(scope, receive, send)
         return
     query = parse_qs(scope.get("query_string", b"").decode("ascii", errors="replace"))
     path = query.get("route", [scope["path"]])[0]
-    if not configured:
+    if not configured and path != "/tutor":
         if path == "/config":
             response = JSONResponse(
                 {"accounts": False, "handles": False, "email": False, "gemini": False}
@@ -52,6 +55,7 @@ async def app(scope, receive, send):
         "/config",
         "/health",
         "/chat",
+        "/tutor",
     } and not path.startswith("/auth/"):
         await JSONResponse({"detail": "Unknown API endpoint."}, status_code=404)(
             scope, receive, send
@@ -74,4 +78,5 @@ async def app(scope, receive, send):
             ] + [(b"cache-control", b"private, no-store")]
         await send(message)
 
-    await api(scope, receive, private_send)
+    application = tutor_app if path == "/tutor" else account_api()
+    await application(scope, receive, private_send)

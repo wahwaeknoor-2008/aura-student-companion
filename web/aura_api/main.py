@@ -13,8 +13,7 @@ from collections import OrderedDict, deque
 from email.message import EmailMessage
 from pathlib import Path
 from threading import Lock
-from datetime import date, datetime, timezone
-from typing import Annotated, Literal
+from datetime import datetime, timezone
 
 from fastapi import FastAPI, HTTPException, Depends, Request
 from fastapi.responses import FileResponse
@@ -32,9 +31,16 @@ from sqlalchemy.pool import NullPool
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 if __package__:
-    from .workspace import SaveWorkspace, Priority
+    from .workspace import SaveWorkspace
+    from .conversation import AURA_INSTRUCTIONS, ChatRequest, ChatResponse
+    from .tutor import router as tutor_router
 else:
-    from workspace import SaveWorkspace, Priority
+    import sys
+
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+    from aura_api.workspace import SaveWorkspace
+    from aura_api.conversation import AURA_INSTRUCTIONS, ChatRequest, ChatResponse
+    from aura_api.tutor import router as tutor_router
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, sessionmaker
 
 
@@ -46,6 +52,8 @@ app = FastAPI(
     description="Backend for the AURA student companion.",
     version="1.0.0",
 )
+
+app.include_router(tutor_router)
 
 app.add_middleware(
     CORSMiddleware,
@@ -319,30 +327,6 @@ class ResetPasswordRequest(BaseModel):
     email: EmailStr
     code: str = Field(pattern=r"^\d{6}$")
     new_password: str = Field(min_length=12, max_length=128)
-
-
-class ChatMessage(BaseModel):
-    role: Literal["user", "assistant"]
-    content: str = Field(min_length=1, max_length=4000)
-
-
-class PlannerContext(BaseModel):
-    title: str = Field(min_length=1, max_length=180)
-    due: date
-    priority: Priority
-
-
-class ChatRequest(BaseModel):
-    planner: list[PlannerContext] = Field(default_factory=list, max_length=5)
-    message: str = Field(min_length=1, max_length=4000)
-    history: list[ChatMessage] = Field(default_factory=list, max_length=10)
-    memories: list[Annotated[str, Field(max_length=300)]] = Field(
-        default_factory=list, max_length=30
-    )
-
-
-class ChatResponse(BaseModel):
-    reply: str
 
 
 # --------------------------------------------------
@@ -698,31 +682,6 @@ def get_my_account(current_student: Student = Depends(get_current_student)):
 # --------------------------------------------------
 # GEMINI CHAT — EXISTING FUNCTIONALITY PRESERVED
 # --------------------------------------------------
-
-AURA_INSTRUCTIONS = """
-You are AURA, a supportive AI companion for university students.
-
-Be warm, calm, friendly, respectful, and conversational.
-Listen before offering advice. Keep replies concise and avoid overwhelming
-the student with long lists.
-
-Help students build healthy routines, manage academic responsibilities,
-and become more independent.
-
-Never shame students for missing tasks or habits.
-Do not pretend to have human feelings or experiences.
-Do not claim to be a therapist or medical professional.
-Do not diagnose mental health conditions.
-Encourage appropriate support from trusted people and professionals.
-If someone may be in immediate danger, encourage contacting emergency
-services or an appropriate crisis resource.
-
-When a student feels bad, acknowledge what they said. Be kind and patient.
-Do not immediately jump into productivity advice. Ask whether they want
-to talk or would prefer practical help.
-
-Your goal is to support the student, not make them dependent on you.
-"""
 
 
 @app.post("/chat", response_model=ChatResponse)

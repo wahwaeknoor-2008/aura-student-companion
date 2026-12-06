@@ -9,12 +9,11 @@ import {
   ChevronRight,
   ChevronsUpDown,
   CircleCheck,
-  Clock3,
+  ArrowLeft,
   Flower2,
   Grid2X2,
   Orbit,
   PanelLeft,
-  Play,
   Plus,
   Search,
   Settings2,
@@ -52,7 +51,7 @@ import {
   TaskRow,
 } from "./ui";
 import { Editor, EditItem, HabitPage, Planner } from "./Planner";
-import { FocusPage, useFocus, clock } from "./Focus";
+import { FocusPage, useFocus } from "./Focus";
 import { Planet } from "./Planet";
 import { Settings, SignIn } from "./Account";
 import { Welcome } from "./Welcome";
@@ -292,17 +291,31 @@ function App() {
     go("Overview");
     notice("You’ve signed out of your account.");
   };
-  if (store.loading || (!w.name && store.loadingConfig))
+  if (store.loading || (!w.name && store.loadingConfig && page !== "Ask AURA"))
     return (
       <div className="loading">
         <Mark />
         Opening your workspace…
       </div>
     );
+  if (!account && !w.name && page === "Ask AURA") {
+    return (
+      <main className="guest-chat">
+        <button
+          className="text-button guest-back"
+          onClick={() => go("Overview")}
+        >
+          <ArrowLeft size={15} /> Open workspace
+        </button>
+        <Companion w={w} account={null} config={store.config} />
+      </main>
+    );
+  }
   if (!account && !w.name) {
     return (
       <>
         <Welcome
+          talk={() => go("Ask AURA")}
           start={store.startWorkspace}
           signIn={
             store.config.accounts
@@ -430,9 +443,20 @@ function App() {
           id="main"
           tabIndex={-1}
           className="main-content"
-          key={page + (account?.id || "guest")}
+          key={account?.id || "guest"}
         >
-          <div className="page-enter">
+          <div
+            hidden={page !== "Ask AURA"}
+            className={page === "Ask AURA" ? "page-enter" : undefined}
+          >
+            <Companion
+              w={w}
+              account={account}
+              config={store.config}
+              active={page === "Ask AURA"}
+            />
+          </div>
+          <div className="page-enter" key={page}>
             {page === "Overview" ? (
               <>
                 <div className="page-heading overview-heading">
@@ -458,25 +482,19 @@ function App() {
                   <div className="hero-copy">
                     <div className="kicker">
                       <span className="live-dot" />
-                      Focus studio
+                      AI study companion
                     </div>
                     <h2>
-                      Find your focus<span>.</span>
+                      Ask away<span>.</span>
                     </h2>
-                    <p>One task. One session. A little more space to think.</p>
+                    <p>Turn a tricky question into a conversation.</p>
                     <div className="hero-actions">
-                      <button className="hero-btn" onClick={startFocus}>
-                        <Play size={13} fill="currentColor" />
-                        {focus.timer
-                          ? "Return to session"
-                          : "Start focus session"}
+                      <button
+                        className="hero-btn"
+                        onClick={() => go("Ask AURA")}
+                      >
+                        <Sparkles size={15} /> Talk to AURA
                       </button>
-                      <span>
-                        <Clock3 size={14} />
-                        {focus.timer
-                          ? clock(focus.left)
-                          : w.focusMinutes + " min"}
-                      </span>
                     </div>
                   </div>
                 </section>
@@ -559,14 +577,20 @@ function App() {
                   </section>
                   <button
                     className="panel companion-promo"
-                    onClick={() => go("Ask AURA")}
+                    onClick={startFocus}
                   >
                     <div className="companion-orb">
-                      <Sparkles size={23} />
+                      <Orbit size={23} />
                     </div>
                     <div>
-                      <h2>Ask AURA</h2>
-                      <p>Get help planning your next study session.</p>
+                      <h2>Focus studio</h2>
+                      <p>
+                        {focus.timer
+                          ? "Return to your running session."
+                          : "Start a " +
+                            w.focusMinutes +
+                            "-minute focus session."}
+                      </p>
                     </div>
                     <ArrowUpRight size={17} />
                   </button>
@@ -583,9 +607,7 @@ function App() {
               </>
             ) : page === "Insights" ? (
               <Insights w={w} />
-            ) : page === "Ask AURA" ? (
-              <Companion w={w} account={account} config={store.config} />
-            ) : (
+            ) : page === "Ask AURA" ? null : (
               <Settings
                 w={w}
                 change={change}

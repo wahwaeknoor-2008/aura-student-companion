@@ -20,6 +20,10 @@
   ],
   "rewrites": [
     {
+      "source": "/tutor",
+      "destination": "/api/cloud?route=/tutor"
+    },
+    {
       "source": "/config",
       "destination": "/api/cloud?route=/config"
     },
@@ -39,5 +43,18 @@
       "source": "/auth/:action",
       "destination": "/api/cloud?route=/auth/:action"
     }
-  ]
+  ],
+  "functions": {
+    "api/cloud.py": {
+      "maxDuration": 180
+    }
+  },
+  "build": {
+    "env": {
+      "CMAKE_ARGS": "-DGGML_NATIVE=OFF -DGGML_AVX512=OFF -DGGML_OPENMP=OFF -DLLAMA_CURL=OFF",
+      "CMAKE_BUILD_PARALLEL_LEVEL": "2",
+      "CC": "gcc",
+      "CXX": "g++"
+    }
+  }
 }

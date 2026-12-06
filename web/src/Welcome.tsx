@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { ArrowRight } from "lucide-react";
+import { ArrowRight, Sparkles } from "lucide-react";
 import { Planet } from "./Planet";
 import { Mark, StarField } from "./ui";
 import { Workspace } from "./model";
@@ -7,9 +7,11 @@ import { previousWorkspace } from "./store";
 import { validateWorkspace } from "./backup-format";
 
 export function Welcome({
+  talk,
   start,
   signIn,
 }: {
+  talk: () => void;
   start: (name: string, saved?: Workspace) => void;
   signIn?: (create: boolean) => void;
 }) {
@@ -29,14 +31,24 @@ export function Welcome({
           <StarField />
           <Planet />
         </div>
+        <div className="welcome-talk">
+          <h1 id="welcome-title">Your AI study companion</h1>
+          <p className="form-note">
+            Ask a question, practice for an exam, or talk through your day.
+          </p>
+          <button className="primary full" onClick={talk}>
+            <Sparkles size={16} />
+            Talk to AURA
+          </button>
+        </div>
         {signIn && !deviceOnly ? (
           <div className="welcome-options">
-            <h1 id="welcome-title">Your study workspace</h1>
+            <h2>Your study workspace</h2>
             <p className="form-note">
               Plan coursework, track habits, and pick up your focus sessions
               across devices.
             </p>
-            <button className="primary full" onClick={() => signIn(true)}>
+            <button className="secondary full" onClick={() => signIn(true)}>
               Create cloud account <ArrowRight size={16} />
             </button>
             <button className="secondary full" onClick={() => signIn(false)}>
@@ -65,7 +77,7 @@ export function Welcome({
               }
             }}
           >
-            <h1 id="welcome-title">Create your workspace</h1>
+            <h2>Create your workspace</h2>
             <p className="form-note">
               Plan your coursework, build habits, and track time spent studying.
               Your work saves in this browser.

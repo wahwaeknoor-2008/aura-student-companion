@@ -159,7 +159,9 @@ export async function api(
         ...(token ? { Authorization: "Bearer " + token } : {}),
       },
       body: body === undefined ? undefined : JSON.stringify(body),
-      signal: AbortSignal.timeout(path === "/chat" ? 70000 : 25000),
+      signal: AbortSignal.timeout(
+        path === "/tutor" ? 172000 : path === "/chat" ? 70000 : 25000,
+      ),
     });
   } catch {
     throw new Error(
