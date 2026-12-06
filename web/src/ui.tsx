@@ -10,7 +10,6 @@ import {
   Footprints,
   Leaf,
   ListTodo,
-  Orbit,
   Sun,
   Target,
   X,
@@ -38,7 +37,7 @@ export const habitGlyph = {
 export function Mark() {
   return (
     <span className="brand-mark" aria-hidden="true">
-      <Orbit />
+      <BookOpen />
     </span>
   );
 }

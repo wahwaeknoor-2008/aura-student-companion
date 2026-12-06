@@ -684,7 +684,7 @@ def get_my_account(current_student: Student = Depends(get_current_student)):
 # --------------------------------------------------
 
 
-@app.post("/chat", response_model=ChatResponse)
+@app.post("/chat", response_model=ChatResponse, response_model_exclude_none=True)
 async def chat(
     request: ChatRequest,
     current_student: Student = Depends(get_current_student),

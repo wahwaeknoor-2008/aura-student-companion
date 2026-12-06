@@ -19,10 +19,14 @@ type SpeechWindow = Window & {
   webkitSpeechRecognition?: new () => Recognition;
 };
 export function VoiceInput({
-  append,
+  draft,
+  onStart,
+  onTranscript,
   onError,
 }: {
-  append: (text: string) => void;
+  draft: boolean;
+  onStart: () => void;
+  onTranscript: (text: string) => void;
   onError: (text: string) => void;
 }) {
   const running = useRef<Recognition | null>(null);
@@ -53,7 +57,7 @@ export function VoiceInput({
       const text = Array.from(e.results)
         .map((r) => r[0].transcript)
         .join(" ");
-      append(text);
+      if (text.trim()) onTranscript(text.trim());
     };
     mic.onerror = (e) => {
       if (e.error === "aborted") return;
@@ -71,6 +75,7 @@ export function VoiceInput({
     };
     try {
       onError("");
+      onStart();
       mic.start();
       running.current = mic;
       setListening(true);
@@ -85,16 +90,25 @@ export function VoiceInput({
     <button
       type="button"
       className={"icon-btn voice-button" + (listening ? " listening" : "")}
-      aria-label={listening ? "Stop dictation" : "Dictate a message"}
+      aria-label={
+        listening
+          ? "Finish speaking"
+          : draft
+            ? "Dictate into draft"
+            : "Ask by voice"
+      }
       title={
         listening
-          ? "Stop dictation"
-          : "Dictate with your browser’s speech service"
+          ? "Finish speaking"
+          : draft
+            ? "Add spoken words to your draft"
+            : "Send a spoken question and hear AURA’s answer"
       }
       aria-pressed={listening}
       onClick={toggle}
     >
       {listening ? <MicOff size={18} /> : <Mic size={18} />}
+      <span>{listening ? "Finish" : draft ? "Dictate" : "Speak"}</span>
     </button>
   );
 }

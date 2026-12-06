@@ -46,7 +46,7 @@
   ],
   "functions": {
     "api/cloud.py": {
-      "maxDuration": 180
+      "maxDuration": 240
     }
   },
   "build": {

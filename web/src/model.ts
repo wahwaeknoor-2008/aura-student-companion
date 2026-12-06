@@ -160,7 +160,7 @@ export async function api(
       },
       body: body === undefined ? undefined : JSON.stringify(body),
       signal: AbortSignal.timeout(
-        path === "/tutor" ? 172000 : path === "/chat" ? 70000 : 25000,
+        path === "/tutor" ? 235000 : path === "/chat" ? 70000 : 25000,
       ),
     });
   } catch {

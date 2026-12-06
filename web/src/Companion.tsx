@@ -1,24 +1,17 @@
-import { useEffect, useRef, useState } from "react";
-import {
-  ArrowUp,
-  BookOpen,
-  Lightbulb,
-  MessageCircle,
-  RefreshCw,
-  Sparkles,
-  Square,
-  Trash2,
-  Volume2,
-} from "lucide-react";
-import { Account, api, Config, rank, Workspace } from "./model";
-import { Mark } from "./ui";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
+import { ArrowUp, RefreshCw, Square, Trash2, Volume2 } from "lucide-react";
+import { Account, api, Config, day, rank, Workspace } from "./model";
+const StudyAnswer = lazy(() => import("./StudyAnswer"));
 import { VoiceInput } from "./VoiceInput";
 
 type Message = { role: "user" | "assistant"; content: string };
 const ideas = [
-  { label: "Quiz me on photosynthesis", Icon: BookOpen },
-  { label: "Explain compound interest", Icon: Lightbulb },
-  { label: "I’m feeling overwhelmed", Icon: MessageCircle },
+  { label: "Explain a topic", draft: "Help me understand " },
+  { label: "Quiz me", draft: "Quiz me on " },
+  {
+    label: "Check my work",
+    draft: "Check my reasoning. Here’s the question and my attempt: ",
+  },
 ];
 export function Companion({
   w,
@@ -40,8 +33,9 @@ export function Companion({
   const [speaking, setSpeaking] = useState<number | null>(null);
   const [sharePlanner, setSharePlanner] = useState(false);
   const scroll = useRef<HTMLDivElement>(null);
-  const composer = useRef<HTMLInputElement>(null);
+  const composer = useRef<HTMLTextAreaElement>(null);
   const pending = useRef(false);
+  const voiceSession = useRef(0);
   const liveUtterance = useRef<SpeechSynthesisUtterance | null>(null);
   useEffect(() => {
     if (active && scroll.current)
@@ -50,6 +44,7 @@ export function Companion({
   useEffect(() => {
     if (!active) setSpeaking(null);
     return () => {
+      voiceSession.current++;
       if (liveUtterance.current) {
         window.speechSynthesis?.cancel();
         liveUtterance.current = null;
@@ -62,7 +57,15 @@ export function Companion({
       setSpeaking(null);
       return;
     }
-    const utterance = new SpeechSynthesisUtterance(message);
+    const spoken = message
+      .replace(/\\frac\{([^}]+)\}\{([^}]+)\}/g, "$1 over $2")
+      .replace(/\^2\b/g, " squared ")
+      .replace(/\^3\b/g, " cubed ")
+      .replace(/\\(?:times|cdot)\b/g, " times ")
+      .replace(/\\div\b/g, " divided by ")
+      .replace(/[$*`#]/g, "")
+      .replace(/\\[()[\]]/g, "");
+    const utterance = new SpeechSynthesisUtterance(spoken);
     liveUtterance.current = utterance;
     utterance.onend = utterance.onerror = () => {
       if (liveUtterance.current === utterance) {
@@ -87,6 +90,7 @@ export function Companion({
         gemini ? "/chat" : "/tutor",
         {
           message: content,
+          local_date: sharePlanner ? day() : undefined,
           history: history
             .slice(-10)
             .map((m) => ({ ...m, content: m.content.slice(0, 4000) })),
@@ -106,6 +110,7 @@ export function Companion({
           "AURA couldn’t return an answer. Try sending your question again.",
         );
       setMessages([...next, { role: "assistant", content: r.reply }]);
+      return r.reply as string;
     } catch (e) {
       setErr((e as Error).message);
     } finally {
@@ -120,15 +125,14 @@ export function Companion({
       <div className="page-heading">
         <div>
           <h1>Ask AURA</h1>
-          <p>Your AI study companion</p>
+          <p>Work through a problem or practice for an exam.</p>
         </div>
       </div>
-      <section className="panel chat-panel" aria-label="Conversation with AURA">
+      <section
+        className={"panel chat-panel" + (!messages.length ? " new-chat" : "")}
+        aria-label="Conversation with AURA"
+      >
         <div className="card-head">
-          <h2>
-            <Sparkles size={18} />
-            Conversation
-          </h2>
           {messages.length > 0 && (
             <button
               className="text-button"
@@ -154,32 +158,16 @@ export function Companion({
           aria-live="polite"
           aria-relevant="additions text"
         >
-          {!messages.length && (
-            <div className="chat-welcome">
-              <Mark />
-              <h2>What’s on your mind?</h2>
-              <p>
-                Bring a question from class, ask for a practice problem, or talk
-                through a tough day.
-              </p>
-              <div className="prompt-list">
-                {ideas.map(({ label, Icon }) => (
-                  <button
-                    className="secondary"
-                    key={label}
-                    onClick={() => reply([], label)}
-                  >
-                    <Icon size={15} />
-                    {label}
-                  </button>
-                ))}
-              </div>
-            </div>
-          )}
           {messages.map((m, i) => (
             <div key={i} className={"message " + m.role}>
               <b>{m.role === "user" ? "You" : "AURA"}</b>
-              <p>{m.content}</p>
+              {m.role === "assistant" ? (
+                <Suspense fallback={<p>{m.content}</p>}>
+                  <StudyAnswer text={m.content} />
+                </Suspense>
+              ) : (
+                <p>{m.content}</p>
+              )}
               {m.role === "assistant" && "speechSynthesis" in window && (
                 <button
                   className="text-button listen"
@@ -232,6 +220,9 @@ export function Companion({
             Include my next five open tasks
           </label>
         )}
+        {!messages.length && (
+          <h2 className="question-heading">Your question</h2>
+        )}
         <form
           className="chat-input"
           onSubmit={(e) => {
@@ -239,24 +230,51 @@ export function Companion({
             reply(history, input.trim());
           }}
         >
-          <input
+          <textarea
+            rows={2}
+            onKeyDown={(e) => {
+              if (
+                e.key === "Enter" &&
+                !e.shiftKey &&
+                !e.nativeEvent.isComposing
+              ) {
+                e.preventDefault();
+                e.currentTarget.form?.requestSubmit();
+              }
+            }}
             ref={composer}
             aria-label="Message AURA"
             maxLength={4000}
-            placeholder="Message AURA…"
+            placeholder={
+              messages.length
+                ? "Ask a follow-up…"
+                : "Type a question or paste a problem…"
+            }
             value={input}
             onChange={(e) => setInput(e.target.value)}
           />
           {active && !busy && (
             <VoiceInput
-              append={(text) => {
-                setInput((s) =>
-                  [s.trimEnd(), text.trim()]
-                    .filter(Boolean)
-                    .join(" ")
-                    .slice(0, 4000),
-                );
-                composer.current?.focus();
+              draft={!!input.trim()}
+              onStart={() => {
+                if (liveUtterance.current) window.speechSynthesis.cancel();
+                setSpeaking(null);
+              }}
+              onTranscript={async (text) => {
+                if (input.trim()) {
+                  setInput((s) => (s.trimEnd() + " " + text).slice(0, 4000));
+                  composer.current?.focus();
+                  return;
+                }
+                const at = voiceSession.current;
+                const answer = await reply(history, text.slice(0, 4000));
+                if (
+                  answer &&
+                  at === voiceSession.current &&
+                  document.visibilityState === "visible" &&
+                  "speechSynthesis" in window
+                )
+                  readAloud(answer, history.length + 1);
               }}
               onError={setVoiceError}
             />
@@ -269,20 +287,38 @@ export function Companion({
             <ArrowUp size={17} />
           </button>
         </form>
+        {!messages.length && (
+          <div className="prompt-list">
+            {ideas.map(({ label, draft }) => (
+              <button
+                className="text-button"
+                key={label}
+                onClick={() => {
+                  setInput(draft);
+                  composer.current?.focus();
+                }}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        )}
         {voiceError && (
           <p className="error-text" role="status">
             {voiceError}
           </p>
         )}
-        <p className="chat-note">
-          <BookOpen size={13} />
-          {gemini
-            ? "Google Gemini processes this conversation and any study context you include."
-            : "AURA answers on its own server. Chat stays out of your saved workspace."}{" "}
-          {("SpeechRecognition" in window ||
-            "webkitSpeechRecognition" in window) &&
-            "Dictation uses your browser’s speech service."}
-        </p>
+        <details className="chat-details">
+          <summary>About this chat</summary>
+          <p className="chat-note">
+            {gemini
+              ? "Google Gemini processes this conversation and any study context you include."
+              : "AURA answers on its own server. Chat stays out of your saved workspace."}{" "}
+            {("SpeechRecognition" in window ||
+              "webkitSpeechRecognition" in window) &&
+              "Speak sends your question through your browser’s speech service and reads AURA’s reply aloud. With a draft open, it adds words to the draft."}
+          </p>
+        </details>
       </section>
     </>
   );

@@ -17,13 +17,13 @@ import {
   Plus,
   Search,
   Settings2,
-  Sparkles,
+  MessageCircle,
   X,
 } from "lucide-react";
 import "@fontsource-variable/dm-sans";
-import "@fontsource-variable/bricolage-grotesque";
+import "@fontsource/dm-serif-text/latin-400.css";
 import "./style.css";
-import { tiltCard } from "./motion";
+import "./desk.css";
 import {
   Account,
   asDate,
@@ -46,13 +46,11 @@ import {
   Modal,
   priorityList,
   SectionLink,
-  StarField,
   Stats,
   TaskRow,
 } from "./ui";
 import { Editor, EditItem, HabitPage, Planner } from "./Planner";
 import { FocusPage, useFocus } from "./Focus";
-import { Planet } from "./Planet";
 import { Settings, SignIn } from "./Account";
 import { Welcome } from "./Welcome";
 import { CheckIn } from "./CheckIn";
@@ -64,10 +62,10 @@ const navIcons = {
   "Focus studio": Orbit,
   Habits: Flower2,
   Insights: ChartNoAxesColumnIncreasing,
-  "Ask AURA": Sparkles,
+  "Ask AURA": MessageCircle,
   Settings: Settings2,
 };
-function Insights({ w }: { w: Workspace }) {
+function Insights({ w, go }: { w: Workspace; go: (p: Page) => void }) {
   const done = w.tasks.filter((t) => t.done).length;
   return (
     <>
@@ -77,6 +75,7 @@ function Insights({ w }: { w: Workspace }) {
           <p>Your study time and progress across courses.</p>
         </div>
       </div>
+      <Stats w={w} go={go} />
       <div className="insights-grid">
         <Chart w={w} />
         <section className="panel">
@@ -305,7 +304,7 @@ function App() {
           className="text-button guest-back"
           onClick={() => go("Overview")}
         >
-          <ArrowLeft size={15} /> Open workspace
+          <ArrowLeft size={15} /> Back to study desk
         </button>
         <Companion w={w} account={null} config={store.config} />
       </main>
@@ -376,11 +375,18 @@ function App() {
           </span>
         </button>
         <div className="nav-area">
-          <span className="nav-label">Workspace</span>
-          <nav aria-label="Workspace">{pages.slice(0, 5).map(nav)}</nav>
-          <div className="nav-separator" />
-          <span className="nav-label">Companion</span>
-          {nav("Ask AURA")}
+          <nav aria-label="Workspace">
+            {(
+              [
+                "Overview",
+                "Ask AURA",
+                "Academic planner",
+                "Focus studio",
+                "Habits",
+                "Insights",
+              ] as Page[]
+            ).map(nav)}
+          </nav>
         </div>
         <div className="sidebar-bottom">
           {nav("Settings")}
@@ -439,7 +445,6 @@ function App() {
           </div>
         </header>
         <main
-          onPointerMove={tiltCard}
           id="main"
           tabIndex={-1}
           className="main-content"
@@ -461,11 +466,7 @@ function App() {
               <>
                 <div className="page-heading overview-heading">
                   <div>
-                    <h1>
-                      Welcome, {w.name.split(" ")[0]}
-                      <span className="greeting-dot">.</span>
-                    </h1>
-                    <p>Here’s what’s happening in your study space today.</p>
+                    <h1>{w.name.split(" ")[0]}’s study desk</h1>
                   </div>
                   <div className="date-chip">
                     <CalendarDays size={14} />
@@ -476,29 +477,16 @@ function App() {
                     })}
                   </div>
                 </div>
-                <section className="hero">
-                  <StarField />
-                  <Planet reduced={w.reducedMotion} />
-                  <div className="hero-copy">
-                    <div className="kicker">
-                      <span className="live-dot" />
-                      AI study companion
-                    </div>
-                    <h2>
-                      Ask away<span>.</span>
-                    </h2>
-                    <p>Turn a tricky question into a conversation.</p>
-                    <div className="hero-actions">
-                      <button
-                        className="hero-btn"
-                        onClick={() => go("Ask AURA")}
-                      >
-                        <Sparkles size={15} /> Talk to AURA
-                      </button>
-                    </div>
-                  </div>
-                </section>
-                <Stats w={w} go={go} />
+                <div className="desk-toolbar">
+                  <button className="primary" onClick={() => go("Ask AURA")}>
+                    <MessageCircle size={16} />
+                    Talk to AURA
+                  </button>
+                  <button className="secondary" onClick={startFocus}>
+                    <Orbit size={16} />
+                    {focus.timer ? "Return to session" : "Start focus session"}
+                  </button>
+                </div>
                 <div className="dashboard-grid">
                   <section className="panel priorities">
                     <div className="card-head">
@@ -536,9 +524,7 @@ function App() {
                       />
                     </div>
                   </section>
-                  <Chart w={w} />
-                </div>
-                <div className="dashboard-grid lower">
+
                   <section className="panel">
                     <div className="card-head">
                       <h2>Daily habits</h2>
@@ -575,25 +561,6 @@ function App() {
                       )}
                     </div>
                   </section>
-                  <button
-                    className="panel companion-promo"
-                    onClick={startFocus}
-                  >
-                    <div className="companion-orb">
-                      <Orbit size={23} />
-                    </div>
-                    <div>
-                      <h2>Focus studio</h2>
-                      <p>
-                        {focus.timer
-                          ? "Return to your running session."
-                          : "Start a " +
-                            w.focusMinutes +
-                            "-minute focus session."}
-                      </p>
-                    </div>
-                    <ArrowUpRight size={17} />
-                  </button>
                 </div>
               </>
             ) : page === "Academic planner" ? (
@@ -606,7 +573,7 @@ function App() {
                 <CheckIn key={today} w={w} change={change} />
               </>
             ) : page === "Insights" ? (
-              <Insights w={w} />
+              <Insights w={w} go={go} />
             ) : page === "Ask AURA" ? null : (
               <Settings
                 w={w}

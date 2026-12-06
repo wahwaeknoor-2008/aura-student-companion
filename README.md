@@ -19,12 +19,12 @@ Open http://localhost:3000. The personal workspace, local study guide, and 3D fo
 
 ## What works
 
-- **Overview** shows open and overdue priorities, daily completion, focus time, habit streaks, and deadline reminders. Search pages, courses, tasks, and habits with the search button or Ctrl/Cmd + K.
+- **Overview** puts open tasks, daily habits, the study conversation, and the focus timer on one page. Insights contains activity charts and study totals. Search pages, courses, tasks, and habits with the search button or Ctrl/Cmd + K.
 - **Academic planner** supports creating, editing, completing, filtering, and deleting academic tasks and managing courses. Select a calendar date to see its deadlines. Deleting a course moves its tasks to Personal.
 - **Focus studio** includes configurable sessions, task selection, pause and resume, ambient sound, and session history. A timer uses wall-clock time and survives a reload. Save the session when it finishes, or end it early to record elapsed time. Drag the planet to adjust its rings and spin. Arrow keys rotate it, and Home resets the view. A rendered poster appears on devices without WebGL.
 - **Habits and check-ins** support daily completion, seven-day history, energy ratings, and optional reflections. Students can edit or delete their records.
 - **Insights** uses saved sessions and task records to calculate weekly study time and course completion. Click a bar to inspect a day.
-- **Ask AURA** opens a conversation with a language model from the welcome screen or overview. Guests and signed-in students can ask open-ended questions and follow up. Supported browsers offer microphone dictation and read-aloud. Students choose whether to include open tasks and can manage study preferences in Settings.
+- **Ask AURA** opens a conversation with a language model from the welcome screen or overview. Guests and signed-in students can ask open-ended questions and follow up. In supported browsers, **Speak** sends a spoken question and reads the reply aloud. With a draft open, the microphone adds words to the draft for review. Students choose whether to include open tasks and can manage study preferences in Settings.
 
 ## Publish cloud accounts and sync for $0
 
@@ -41,7 +41,7 @@ Copy `.env.example` to `.env` for local configuration. Generate an independent s
 
 Configure SMTP to send verification and password reset emails. Set `SMTP_HOST`, `SMTP_FROM`, and `SMTP_PORT` (587 uses STARTTLS and 465 uses implicit TLS). For authenticated SMTP, also set `SMTP_USER` and `SMTP_PASSWORD`. Use a sender address authorized by the provider. Local developers can explicitly set `AURA_DEV_MODE=true` with no SMTP host to read one-time codes in the local server terminal. Keep that value false on hosted services.
 
-The free tutor runs Qwen3-0.6B (Apache 2.0) with llama.cpp inside the Python service. The first question on a new instance downloads a pinned, checksum-verified model from Hugging Face into temporary storage (397 MB). Allow time for this first reply. Requests use the hosting plan’s CPU allowance. The tutor has no usage-based AI API key or paid fallback. The Python dependency requires a C++ compiler during installation on platforms without a prebuilt wheel. [Model and license](https://huggingface.co/unsloth/Qwen3-0.6B-GGUF)
+The free tutor runs Qwen3-1.7B (Apache 2.0) with llama.cpp inside the Python service. A new instance fetches and verifies the model weights from Hugging Face. Students do not download a model. Vercel loads the 1.1 GB model in server memory and can use the compact 0.6B model if the larger model cannot load. Allow time for the first reply. Requests use the hosting plan’s CPU allowance. The tutor has no usage-based AI API key or paid fallback. The Python dependency requires a C++ compiler during installation on platforms without a prebuilt wheel. [Model and license](https://huggingface.co/unsloth/Qwen3-1.7B-GGUF)
 
 For deployments that explicitly enable it, Gemini uses a server-side `GEMINI_API_KEY` and configurable `GEMINI_MODEL`. Select a model available to your Google account. Student-controlled preferences are implemented in AURA. ChatSorter remains a future integration.
 
@@ -64,6 +64,8 @@ The `mobile` project opens the same responsive workspace in the native WebView. 
 Device workspaces live in local browser storage. Clearing site data removes that browser’s records. Students can download a JSON backup and restore it in Settings. On first setup, returning visitors with earlier saved browser data can choose to carry it over, including existing entries. Only use backups on a trusted device because they can contain private reflections. Account workspaces are scoped to a student ID on the backend. The web login token stays in session storage and expires after 12 hours. Password resets invalidate old sessions. Account writes use a revision number to detect conflicting edits. Active timers are device-local and per workspace.
 
 The default tutor processes messages, recent conversation turns, enabled preferences, and selected tasks on the AURA server. Only public model weights come from Hugging Face. When Gemini is enabled for a signed-in account, the chat identifies Google Gemini as the processor. Reflections are excluded. The conversation stays in browser memory until cleared or reloaded. AURA does not write chat text to its database or application logs. If a student enables dictation, their browser handles microphone permission and transcription through its speech service. SMTP sends email addresses and short-lived codes to the configured mail provider. Passwords use Argon2. Domain filtering checks an email address but does not establish current enrolment.
+
+The welcome page uses a library photograph from Unsplash. [Original photograph](https://images.unsplash.com/photo-1507842217343-583bb7270b66)
 
 ## Verification
 

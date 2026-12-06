@@ -18,6 +18,7 @@ class PlannerContext(BaseModel):
 
 
 class ChatRequest(BaseModel):
+    local_date: date | None = None
     planner: list[PlannerContext] = Field(default_factory=list, max_length=5)
     message: str = Field(min_length=1, max_length=4000)
     history: list[ChatMessage] = Field(default_factory=list, max_length=10)
@@ -28,6 +29,7 @@ class ChatRequest(BaseModel):
 
 class ChatResponse(BaseModel):
     reply: str
+    model: str | None = None
 
 
 AURA_INSTRUCTIONS = """

@@ -3,6 +3,7 @@
 import hashlib
 import logging
 import os
+import re
 import tempfile
 import threading
 import time
@@ -21,15 +22,24 @@ MODEL_URL = (
     "https://huggingface.co/unsloth/Qwen3-0.6B-GGUF/resolve/"
     "50968a4468ef4233ed78cd7c3de230dd1d61a56b/Qwen3-0.6B-Q4_K_M.gguf"
 )
-CONTEXT = 2048
-ANSWER = 200
+STUDY_SHA = "b139949c5bd74937ad8ed8c8cf3d9ffb1e99c866c823204dc42c0d91fa181897"
+STUDY_URL = (
+    "https://huggingface.co/unsloth/Qwen3-1.7B-GGUF/resolve/"
+    "d7f544eead698dbd1f15126ef60b45a1e1933222/Qwen3-1.7B-Q4_K_M.gguf"
+)
+CONTEXT = 3072
+ANSWER = 320
 SYSTEM = (
-    "You are AURA, a friendly student study companion. Answer the student's actual "
-    "question directly. Use earlier conversation when they ask a follow-up. Explain "
-    "in plain language with concrete examples. Keep answers short unless asked for "
-    "detail. Be honest when unsure. Listen kindly when a student wants to talk. "
-    "Do not diagnose illnesses or claim to be a therapist. For immediate danger, "
-    "encourage contacting local emergency services or someone nearby."
+    "You are AURA, a study partner. Answer the student's actual question using "
+    "the conversation so far. Match the language the student is using. Use plain "
+    "language, and give a concrete example when it helps. For a calculation, show "
+    "only the essential steps and check the result. For a simple equation, two or three lines usually suffice. For a quiz, ask ONE question, wait "
+    "for the student's attempt and then give feedback. If asked to review work, "
+    "explain what is correct and identify the first mistake, if any. Ask one "
+    "clarifying question when essential details are missing. Never invent course "
+    "deadlines, grades or citations. Use only the study details the student shares. "
+    "When a student wants to talk, listen before suggesting a plan. Do not diagnose "
+    "illness. For immediate danger, encourage local emergency help or someone nearby."
 )
 model_lock = threading.Lock()
 traffic_lock = threading.Lock()
@@ -52,36 +62,59 @@ def limit_requests(address):
             traffic.popitem(last=False)
 
 
-@lru_cache(maxsize=1)
-def load_model():
+def download_weights(url, checksum, target):
+    digest = hashlib.sha256()
+    with urlopen(url, timeout=35) as response:
+        while chunk := response.read(1024 * 1024):
+            digest.update(chunk)
+            target.write(chunk)
+    if digest.hexdigest() != checksum:
+        raise ValueError("Model checksum mismatch")
+    target.flush()
+
+
+def open_model(path):
     from llama_cpp import Llama
 
-    # This directory only holds public model weights. Conversation text stays in RAM.
-    path = Path(tempfile.gettempdir()) / f"aura-{MODEL_SHA}.gguf"
-    if not path.exists():
-        with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as part:
-            partial = Path(part.name)
-            try:
-                digest = hashlib.sha256()
-                with urlopen(MODEL_URL, timeout=35) as response:
-                    while chunk := response.read(1024 * 1024):
-                        digest.update(chunk)
-                        part.write(chunk)
-                if digest.hexdigest() != MODEL_SHA:
-                    raise ValueError("Model checksum mismatch")
-                part.flush()
-                os.replace(partial, path)
-            finally:
-                partial.unlink(missing_ok=True)
     return Llama(
         model_path=str(path),
         n_ctx=CONTEXT,
         n_threads=1,
         n_threads_batch=1,
-        n_batch=128,
+        n_batch=96,
         n_gpu_layers=0,
         verbose=False,
     )
+
+
+def cached_weights(url, checksum):
+    path = Path(tempfile.gettempdir()) / f"aura-{checksum}.gguf"
+    if not path.exists():
+        with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as part:
+            partial = Path(part.name)
+            try:
+                download_weights(url, checksum, part)
+                os.replace(partial, path)
+            finally:
+                partial.unlink(missing_ok=True)
+    return path
+
+
+@lru_cache(maxsize=1)
+def load_model():
+    if not os.getenv("VERCEL"):
+        return open_model(cached_weights(STUDY_URL, STUDY_SHA))
+    try:
+        # The larger weights fit the function's RAM but exceed its writable disk.
+        # llama.cpp retains its mapping once it has opened this anonymous file.
+        with os.fdopen(os.memfd_create("aura-study-weights"), "wb") as weights:
+            download_weights(STUDY_URL, STUDY_SHA, weights)
+            return open_model(f"/proc/self/fd/{weights.fileno()}")
+    except (AttributeError, OSError, RuntimeError, ValueError) as error:
+        logging.getLogger("aura").warning(
+            "Using compact tutor (%s)", type(error).__name__
+        )
+    return open_model(cached_weights(MODEL_URL, MODEL_SHA))
 
 
 def prompt_tokens(model, request):
@@ -111,8 +144,13 @@ def prompt_tokens(model, request):
         for task in request.planner
     ] + [f"Study preference: {pref}" for pref in request.memories]
     included = []
+    context_title = (
+        "My study context"
+        + (f" on {request.local_date}" if request.local_date else "")
+        + ":\n"
+    )
     for detail in details:
-        candidate = turn("user", "My study context:\n" + "\n".join([*included, detail]))
+        candidate = turn("user", context_title + "\n".join([*included, detail]))
         if len(candidate) > remaining // 2:
             continue
         included.append(detail)
@@ -134,7 +172,7 @@ def prompt_tokens(model, request):
     )
 
 
-@router.post("/tutor", response_model=ChatResponse)
+@router.post("/tutor", response_model=ChatResponse, response_model_exclude_none=True)
 def tutor(body: ChatRequest, request: Request):
     if not body.message.strip():
         raise HTTPException(422, "Enter a question for AURA.")
@@ -150,19 +188,34 @@ def tutor(body: ChatRequest, request: Request):
     try:
         model = load_model()
         tokens = prompt_tokens(model, body)
+        # For an open-ended quiz, stop when the first question is complete so
+        # the model cannot invent the student's attempt or give away the answer.
+        question = body.message.lower()
+        single_quiz = re.search(
+            r"\b(?:quiz me|test me|ask me (?:one |a )?question)\b", question
+        ) and not re.search(
+            r"multiple.choice|choices|options|list|questions|answers|hints", question
+        )
+        stops = ["<|im_end|>", "<|im_start|>", "\nStudent:", "\n**Student's answer"]
+        if single_quiz:
+            stops.extend(["?", "？"])
         result = model.create_completion(
             prompt=tokens,
             max_tokens=ANSWER,
-            temperature=0.55,
+            temperature=0.35,
             top_p=0.9,
-            stop=["<|im_end|>", "<|im_start|>"],
+            stop=stops,
         )
         reply = result["choices"][0]["text"].strip()
+        if single_quiz and reply and reply[-1] not in ".!?？。！":
+            reply += "?"
         if not reply:
             raise HTTPException(
                 503, "AURA couldn’t finish that answer. Please try again."
             )
-        return ChatResponse(reply=reply)
+        return ChatResponse(
+            reply=reply, model=getattr(model, "metadata", {}).get("general.name")
+        )
     except HTTPException:
         raise
     except (ImportError, OSError, RuntimeError, ValueError) as error:
