@@ -55,6 +55,7 @@ import { Editor, EditItem, HabitPage, Planner } from "./Planner";
 import { FocusPage, useFocus, clock } from "./Focus";
 import { Planet } from "./Planet";
 import { Settings, SignIn } from "./Account";
+import { Welcome } from "./Welcome";
 import { CheckIn } from "./CheckIn";
 import { Companion } from "./Companion";
 
@@ -136,7 +137,7 @@ function App() {
     [search, setSearch] = useState(false),
     [query, setQuery] = useState(""),
     [notifs, setNotifs] = useState(false),
-    [auth, setAuth] = useState(false),
+    [auth, setAuth] = useState<null | "signin" | "signup">(null),
     [editor, edit] = useState<Editor | null>(null),
     [toast, setToast] = useState(""),
     [profile, setProfile] = useState(false);
@@ -149,7 +150,7 @@ function App() {
   const store = useWorkspace(notice),
     { w, change, account } = store;
   const focus = useFocus(
-    account ? "account-" + account.id : "demo",
+    account ? "account-" + account.id : "device",
     change,
     notice,
   );
@@ -280,8 +281,8 @@ function App() {
   ]
     .filter((r) => r.label.toLowerCase().includes(query.toLowerCase()))
     .slice(0, 12);
-  const login = async (a: Account) => {
-    await store.login(a);
+  const login = async (a: Account, initial?: Workspace) => {
+    await store.login(a, initial);
     go("Overview");
     notice("Your personal workspace is ready.");
   };
@@ -289,15 +290,43 @@ function App() {
     store.logout();
     setProfile(false);
     go("Overview");
-    notice("Signed out. You’re back in the demo workspace.");
+    notice("You’ve signed out of your account.");
   };
-  if (store.loading)
+  if (store.loading || (!w.name && store.loadingConfig))
     return (
       <div className="loading">
         <Mark />
         Opening your workspace…
       </div>
     );
+  if (!account && !w.name) {
+    return (
+      <>
+        <Welcome
+          start={store.startWorkspace}
+          signIn={
+            store.config.accounts
+              ? (create) => setAuth(create ? "signup" : "signin")
+              : undefined
+          }
+        />
+        {auth && store.config.accounts && (
+          <SignIn
+            initialMode={auth}
+            workspace={w}
+            config={store.config}
+            login={login}
+            close={() => setAuth(null)}
+          />
+        )}
+        {toast && (
+          <div className="toast" role="status">
+            {toast}
+          </div>
+        )}
+      </>
+    );
+  }
   return (
     <div
       className={
@@ -352,7 +381,9 @@ function App() {
             <span className="avatar">{initials}</span>
             <span className="profile-name">
               <b>{w.name}</b>
-              <small>{account ? "Personal workspace" : "Demo workspace"}</small>
+              <small>
+                {account ? "Synced workspace" : "Personal workspace"}
+              </small>
             </span>
             <ChevronsUpDown size={14} />
           </button>
@@ -407,7 +438,7 @@ function App() {
                 <div className="page-heading overview-heading">
                   <div>
                     <h1>
-                      Welcome back, {w.name.split(" ")[0]}
+                      Welcome, {w.name.split(" ")[0]}
                       <span className="greeting-dot">.</span>
                     </h1>
                     <p>Here’s what’s happening in your study space today.</p>
@@ -559,7 +590,9 @@ function App() {
                 w={w}
                 change={change}
                 account={account}
-                auth={() => setAuth(true)}
+                auth={
+                  store.config.accounts ? () => setAuth("signin") : undefined
+                }
                 logout={logout}
               />
             )}
@@ -633,8 +666,8 @@ function App() {
               <h2>{w.name}</h2>
               <p>
                 {account
-                  ? account.email
-                  : "Demo workspace · saved on this device"}
+                  ? account.username || account.email
+                  : "Saved in this browser on this device"}
               </p>
             </div>
           </div>
@@ -642,24 +675,28 @@ function App() {
             <button className="secondary" onClick={() => go("Settings")}>
               Settings
             </button>
-            <button
-              className="primary"
-              onClick={() => {
-                setProfile(false);
-                if (account) logout();
-                else setAuth(true);
-              }}
-            >
-              {account ? "Sign out" : "Sign in"}
-            </button>
+            {(account || store.config.accounts) && (
+              <button
+                className="primary"
+                onClick={() => {
+                  setProfile(false);
+                  if (account) logout();
+                  else setAuth("signin");
+                }}
+              >
+                {account ? "Sign out" : "Sign in"}
+              </button>
+            )}
           </div>
         </Modal>
       )}
-      {auth && (
+      {auth && store.config.accounts && (
         <SignIn
+          initialMode={auth}
+          workspace={w}
           config={store.config}
           login={login}
-          close={() => setAuth(false)}
+          close={() => setAuth(null)}
         />
       )}
       {toast && (

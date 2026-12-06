@@ -1,6 +1,6 @@
 # AURA Student Companion
 
-AURA is a student workspace for planning coursework, running focus sessions, tracking habits, and reviewing study activity. The first visit opens an editable demo with a sample student, Alex Morgan. Personal accounts start with an empty workspace.
+AURA is a student workspace for planning coursework, running focus sessions, tracking habits, and reviewing study activity. On first visit, a student enters their own name and starts with an empty planner, habit list, and study history. On Vercel Hobby, a connected Neon Free database enables username accounts and automatic cross-device sync. Students can also keep a workspace on one device. Settings includes backup and restore for moving work between browsers.
 
 ## Run the full app locally
 
@@ -15,7 +15,7 @@ npm run build --prefix web
 uvicorn backend.main:app --port 3000
 ```
 
-Open http://localhost:3000. The demo, local study guide, and 3D focus studio work immediately. To run the web frontend separately, use `npm run dev --prefix web`. Set `VITE_API_URL` to the backend origin and allow the frontend origin in `CORS_ORIGINS` for account features.
+Open http://localhost:3000. The personal workspace, local study guide, and 3D focus studio work immediately. To run the web frontend separately, use `npm run dev --prefix web`. Set `VITE_API_URL` to the backend origin and allow the frontend origin in `CORS_ORIGINS` for account features.
 
 ## What works
 
@@ -24,7 +24,16 @@ Open http://localhost:3000. The demo, local study guide, and 3D focus studio wor
 - **Focus studio** includes configurable sessions, task selection, pause and resume, ambient sound, and session history. A timer uses wall-clock time and survives a reload. Save the session when it finishes, or end it early to record elapsed time. Drag the planet to adjust its rings and spin. Arrow keys rotate it, and Home resets the view. A rendered poster appears on devices without WebGL.
 - **Habits and check-ins** support daily completion, seven-day history, energy ratings, and optional reflections. Students can edit or delete their records.
 - **Insights** uses saved sessions and task records to calculate weekly study time and course completion. Click a bar to inspect a day.
-- **Ask AURA** offers local, rules-based planning in the demo and when Gemini is unavailable at setup. A configured personal account can use Gemini tutoring. The student explicitly chooses whether to include their next five open tasks. Study preferences can be added, reviewed, disabled, and deleted in Settings.
+- **Ask AURA** offers local, rules-based planning using the student’s own coursework and habits. A configured personal account can use Gemini tutoring. The student explicitly chooses whether to include their next five open tasks. Study preferences can be added, reviewed, disabled, and deleted in Settings.
+
+## Publish cloud accounts and sync for $0
+
+1. Use a personal Vercel Hobby project linked to this repository with **Root Directory** set to **web** and framework **Vite**.
+2. In Vercel Storage, create a **Neon Postgres Free** database. Connect it to the AURA project for **Production**, using the default variable names. The integration adds server-side `DATABASE_URL`. Keep that credential in Vercel.
+3. Deploy the latest `main`. If you connected the database after a deployment, redeploy without the existing build cache. The first API request initializes the tables and a random signing secret in the database.
+4. Open the production URL and choose **Create cloud account**. Choose a username and password and save the one-time recovery key. Sign in on a second device to see the same workspace. Changes save to the database after each edit. Open sessions refresh on focus, on reconnect, and every 30 seconds while visible.
+
+The web project includes one Vercel Python function for accounts and sync. It uses the same FastAPI code and validation as the local and Render deployments. The hosted function accepts PostgreSQL storage and never falls back to ephemeral SQLite. Without a connected database, it reports cloud accounts as unavailable and the site offers on-device saving. The Hobby and Neon Free plans have usage limits; use a free personal project for this setup. Password recovery for username accounts uses a rotating recovery key and requires no email delivery. Gemini tutoring remains optional.
 
 ## Accounts and services
 
@@ -42,7 +51,7 @@ Import the repository as a Render Blueprint and review `render.yaml`. The bluepr
 
 ### Vercel frontend
 
-Set the Vercel project root directory to `web` and select the Vite framework. The build uses `npm run build` and publishes `dist`. Leaving `VITE_API_URL` empty runs the browser demo on Vercel. For accounts, run the FastAPI backend on Render, set `VITE_API_URL` to its HTTPS origin in Vercel, and set `CORS_ORIGINS` on the backend to the exact Vercel or custom-domain origin. Rebuild the frontend after changing its variables. Passwords, SMTP credentials, and Gemini keys belong only on the backend.
+Set the Vercel project root directory to `web` and select the Vite framework. The build uses `npm run build` and publishes `dist`. Leaving `VITE_API_URL` empty uses the same-origin API on Vercel. Students can create and use it without configuring any external service. To use the built-in cloud account service, connect a free Neon database as described above. To use a separate FastAPI host instead, set `VITE_API_URL` to its HTTPS origin and set `CORS_ORIGINS` on that host to the exact frontend origin. Rebuild the frontend after changing its variables. Passwords, SMTP credentials, and Gemini keys belong only on the backend.
 
 ### Expo client
 
@@ -50,7 +59,7 @@ The `mobile` project opens the same responsive workspace in the native WebView. 
 
 ## Data and privacy
 
-Guest data lives in local browser storage. Clearing site data removes the demo edits. Account workspaces are scoped to a student ID on the backend. The web login token stays in session storage and expires after 12 hours. Password resets invalidate old sessions. Account writes use a revision number to detect conflicting edits. Active timers are device-local and per workspace.
+Device workspaces live in local browser storage. Clearing site data removes that browser’s records. Students can download a JSON backup and restore it in Settings. On first setup, returning visitors with earlier saved browser data can choose to carry it over, including existing entries. Only use backups on a trusted device because they can contain private reflections. Account workspaces are scoped to a student ID on the backend. The web login token stays in session storage and expires after 12 hours. Password resets invalidate old sessions. Account writes use a revision number to detect conflicting edits. Active timers are device-local and per workspace.
 
 Only the configured Gemini mode sends messages, recent chat history, enabled preferences, and explicitly selected task context to Google. Reflections are excluded from the AI request. The chat view keeps the current conversation in memory and clears it when closed. SMTP sends email addresses and short-lived codes to the configured mail provider. Passwords use Argon2. Domain filtering checks an email address but does not establish current enrolment.
 

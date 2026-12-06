@@ -7,9 +7,37 @@
     {
       "source": "/(.*)",
       "headers": [
-        { "key": "X-Content-Type-Options", "value": "nosniff" },
-        { "key": "Referrer-Policy", "value": "strict-origin-when-cross-origin" }
+        {
+          "key": "X-Content-Type-Options",
+          "value": "nosniff"
+        },
+        {
+          "key": "Referrer-Policy",
+          "value": "strict-origin-when-cross-origin"
+        }
       ]
+    }
+  ],
+  "rewrites": [
+    {
+      "source": "/config",
+      "destination": "/api/cloud?route=/config"
+    },
+    {
+      "source": "/health",
+      "destination": "/api/cloud?route=/health"
+    },
+    {
+      "source": "/workspace",
+      "destination": "/api/cloud?route=/workspace"
+    },
+    {
+      "source": "/chat",
+      "destination": "/api/cloud?route=/chat"
+    },
+    {
+      "source": "/auth/:action",
+      "destination": "/api/cloud?route=/auth/:action"
     }
   ]
 }

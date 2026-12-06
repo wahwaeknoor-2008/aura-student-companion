@@ -2464,3 +2464,84 @@ select {
       rotateY(var(--tilt-y, 0deg));
   }
 }
+
+.welcome {
+  min-height: 100dvh;
+  display: grid;
+  align-content: center;
+  justify-items: center;
+  padding: 30px 16px;
+  background: radial-gradient(ellipse at 50% 25%, #242030 0%, var(--bg) 65%);
+}
+.welcome-brand {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin-bottom: 20px;
+}
+.welcome-brand b {
+  font: 700 24px var(--heading);
+  letter-spacing: 2px;
+}
+.welcome-brand .brand-mark {
+  width: 30px;
+  height: 32px;
+}
+.welcome-card.panel {
+  width: min(100%, 465px);
+  padding: 0;
+  overflow: hidden;
+}
+.welcome-sky {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  height: 140px;
+  background: radial-gradient(
+    ellipse at 57% 80%,
+    #57446c,
+    #322940 48%,
+    #201c2d
+  );
+  border-bottom: 1px solid var(--line);
+}
+.welcome-sky .planet-scene {
+  width: 75%;
+  right: 12.5%;
+}
+.welcome-sky .planet-object {
+  width: 218px;
+}
+.welcome-sky .orbit-label {
+  display: none;
+}
+.welcome-card form {
+  padding: clamp(20px, 5vw, 31px);
+}
+.welcome-card h1 {
+  font-size: clamp(26px, 6vw, 33px);
+  line-height: 1.16;
+  letter-spacing: -1.2px;
+}
+.welcome-card .primary {
+  margin-top: 19px;
+  min-height: 41px;
+}
+.backup-controls {
+  margin-top: 15px;
+}
+.backup-controls input[hidden] {
+  display: none;
+}
+.welcome-options {
+  padding: clamp(20px, 5vw, 31px);
+}
+.welcome-options .secondary {
+  margin-top: 10px;
+}
+.welcome-options .text-button {
+  margin: 14px auto 0;
+}
+.auth-links {
+  flex-wrap: wrap;
+}

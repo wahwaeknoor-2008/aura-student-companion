@@ -3,7 +3,7 @@ from unittest.mock import MagicMock
 
 from fastapi.testclient import TestClient
 
-from backend import main
+from web.aura_api import main
 
 client = TestClient(main.app)
 EMAIL = "learner@university.edu"
@@ -159,3 +159,62 @@ def test_chat_configuration_and_context(mailbox, monkeypatch):
     assert "Show a worked example" in contents[-1].parts[0].text
     provider.models.generate_content.return_value = SimpleNamespace(text="")
     assert client.post("/chat", headers=owner, json=req).status_code == 502
+
+
+def test_handle_account_sync_recovery_and_isolation():
+    created = client.post(
+        "/auth/signup-username", json={"username": "River", "password": PASSWORD}
+    )
+    assert created.status_code == 201
+    first = created.json()
+    assert first["student"]["username"] == "river"
+    assert first["student"]["email"] is None
+    assert (
+        client.post(
+            "/auth/signup-username", json={"username": "river", "password": PASSWORD}
+        ).status_code
+        == 409
+    )
+    second = client.post(
+        "/auth/login", json={"email": "RIVER", "password": PASSWORD}
+    ).json()
+    first_headers = {"Authorization": "Bearer " + first["access_token"]}
+    second_headers = {"Authorization": "Bearer " + second["access_token"]}
+    assert (
+        client.put(
+            "/workspace", headers=first_headers, json={"revision": 0, "data": DATA}
+        ).status_code
+        == 200
+    )
+    assert (
+        client.get("/workspace", headers=second_headers).json()["data"]["name"]
+        == "Learner"
+    )
+    assert (
+        client.post(
+            "/auth/recover-username",
+            json={
+                "username": "river",
+                "recovery_key": "invalid" * 8,
+                "new_password": PASSWORD,
+            },
+        ).status_code
+        == 400
+    )
+    reset = {
+        "username": "river",
+        "recovery_key": first["recovery_key"],
+        "new_password": "a-new-test-passphrase",
+    }
+    recovered = client.post("/auth/recover-username", json=reset)
+    assert recovered.status_code == 200
+    assert recovered.json()["recovery_key"] != first["recovery_key"]
+    assert client.post("/auth/recover-username", json=reset).status_code == 400
+    assert client.get("/workspace", headers=first_headers).status_code == 401
+    assert (
+        client.get(
+            "/workspace",
+            headers={"Authorization": "Bearer " + recovered.json()["access_token"]},
+        ).json()["data"]["name"]
+        == "Learner"
+    )

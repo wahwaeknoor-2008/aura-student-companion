@@ -10,7 +10,7 @@ os.environ["DATABASE_URL"] = f"sqlite:///{Path(_database_dir.name) / 'test.db'}"
 os.environ["AURA_SESSION_SECRET"] = "isolated-test-configuration-only-123456"
 os.environ["AURA_DEV_MODE"] = "false"
 
-from backend import main
+from web.aura_api import main
 
 
 @pytest.fixture(autouse=True)
