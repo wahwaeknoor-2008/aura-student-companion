@@ -1,8 +1,17 @@
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { ArrowUp, RefreshCw, Square, Trash2, Volume2 } from "lucide-react";
 import { Account, api, Config, day, rank, Workspace } from "./model";
-const StudyAnswer = lazy(() => import("./StudyAnswer"));
 import { VoiceInput } from "./VoiceInput";
+
+const StudyAnswer = lazy(() =>
+  import("./StudyAnswer").catch(() => ({
+    default: ({ text }: { text: string }) => (
+      <div className="study-answer">
+        <p>{text}</p>
+      </div>
+    ),
+  })),
+);
 
 type Message = { role: "user" | "assistant"; content: string };
 const ideas = [
