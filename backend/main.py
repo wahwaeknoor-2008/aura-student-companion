@@ -6,18 +6,32 @@ import json
 import logging
 import os
 import secrets
-import re
-from datetime import datetime, timedelta, timezone
-from typing import Literal
+import smtplib
+import ssl
+import time
+from collections import OrderedDict, deque
+from email.message import EmailMessage
+from pathlib import Path
+from threading import Lock
+from datetime import date, datetime, timezone
+from typing import Annotated, Literal
 
-from fastapi import FastAPI, HTTPException, Depends
+from fastapi import FastAPI, HTTPException, Depends, Request
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from fastapi.middleware.cors import CORSMiddleware
 from google import genai
 from google.genai import types
 from pydantic import BaseModel, Field, EmailStr
 from pwdlib import PasswordHash
-from sqlalchemy import create_engine, String, DateTime, Boolean
+from sqlalchemy import create_engine, String, DateTime, Boolean, JSON, delete, update
+from sqlalchemy.exc import IntegrityError
+
+if __package__:
+    from .workspace import SaveWorkspace, Priority
+else:
+    from workspace import SaveWorkspace, Priority
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, sessionmaker
 
 
@@ -27,12 +41,16 @@ logger = logging.getLogger("aura")
 app = FastAPI(
     title="AURA API",
     description="Backend for the AURA student companion.",
-    version="0.7.0",
+    version="1.0.0",
 )
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=[
+        origin.strip()
+        for origin in os.getenv("CORS_ORIGINS", "").split(",")
+        if origin.strip()
+    ],
     allow_credentials=False,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -43,6 +61,9 @@ app.add_middleware(
 # --------------------------------------------------
 
 DATABASE_URL = os.getenv("DATABASE_URL", "sqlite:///./aura.db")
+
+if DATABASE_URL.startswith(("postgres://", "postgresql://")):
+    DATABASE_URL = "postgresql+psycopg://" + DATABASE_URL.split("://", 1)[1]
 
 engine = create_engine(
     DATABASE_URL,
@@ -71,14 +92,20 @@ class Student(Base):
     )
 
 
-class EmailVerification(Base):
-    __tablename__ = "email_verifications"
-
-    id: Mapped[int] = mapped_column(primary_key=True)
-    email: Mapped[str] = mapped_column(String(320), index=True)
-    code_hash: Mapped[str] = mapped_column(String(64))
-    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+class Challenge(Base):
+    __tablename__ = "auth_challenges"
+    email: Mapped[str] = mapped_column(String(320), primary_key=True)
+    purpose: Mapped[str] = mapped_column(String(20), primary_key=True)
+    digest: Mapped[str] = mapped_column(String(64))
+    created: Mapped[int]
     attempts: Mapped[int] = mapped_column(default=0)
+
+
+class StudyWorkspace(Base):
+    __tablename__ = "study_workspaces"
+    student_id: Mapped[int] = mapped_column(primary_key=True)
+    revision: Mapped[int]
+    data: Mapped[dict] = mapped_column(JSON)
 
 
 Base.metadata.create_all(bind=engine)
@@ -107,10 +134,11 @@ def _b64url_decode(value: str) -> bytes:
     return base64.urlsafe_b64decode(value + padding)
 
 
-def create_access_token(student_id: int) -> str:
+def create_access_token(student: Student) -> str:
     now = int(datetime.now(timezone.utc).timestamp())
     payload = {
-        "sub": str(student_id),
+        "sub": str(student.id),
+        "pw": hashlib.sha256(student.password_hash.encode()).hexdigest(),
         "iat": now,
         "exp": now + SESSION_LIFETIME_SECONDS,
     }
@@ -153,25 +181,35 @@ def get_current_student(
     except HTTPException:
         raise
     except Exception:
-        raise HTTPException(status_code=401, detail="Your session is invalid or expired. Please log in again.")
+        raise HTTPException(
+            status_code=401,
+            detail="Your session is invalid or expired. Please log in again.",
+        )
 
     db = SessionLocal()
     try:
         student = db.query(Student).filter(Student.id == student_id).first()
-        if not student or not student.is_verified or not student.password_hash:
-            raise HTTPException(status_code=401, detail="Your session is no longer valid. Please log in again.")
+        if (
+            not student
+            or not student.is_verified
+            or not student.password_hash
+            or payload.get("pw")
+            != hashlib.sha256(student.password_hash.encode()).hexdigest()
+        ):
+            raise HTTPException(
+                status_code=401,
+                detail="Your session is no longer valid. Please log in again.",
+            )
         # Return a detached object containing only the fields used by routes.
         db.expunge(student)
         return student
     finally:
         db.close()
 
+
 # --------------------------------------------------
 # SECURITY HELPERS
 # --------------------------------------------------
-
-def hash_code(code: str) -> str:
-    return hashlib.sha256(code.encode()).hexdigest()
 
 
 def normalize_email(email: str) -> str:
@@ -182,8 +220,12 @@ def validate_university_email(email: str) -> bool:
     # Initial development rule: reject common personal email domains.
     # This does not prove current university enrolment.
     personal_domains = {
-        "gmail.com", "outlook.com", "hotmail.com",
-        "yahoo.com", "icloud.com", "proton.me",
+        "gmail.com",
+        "outlook.com",
+        "hotmail.com",
+        "yahoo.com",
+        "icloud.com",
+        "proton.me",
     }
     domain = email.rsplit("@", 1)[-1].lower()
     return domain not in personal_domains
@@ -192,6 +234,7 @@ def validate_university_email(email: str) -> bool:
 # --------------------------------------------------
 # REQUEST MODELS
 # --------------------------------------------------
+
 
 class RegisterRequest(BaseModel):
     email: EmailStr
@@ -203,6 +246,7 @@ class VerifyRequest(BaseModel):
 
 
 class CompleteRegistrationRequest(BaseModel):
+    ticket: str = Field(min_length=30, max_length=128)
     email: EmailStr
     password: str = Field(min_length=12, max_length=128)
 
@@ -227,9 +271,19 @@ class ChatMessage(BaseModel):
     content: str = Field(min_length=1, max_length=4000)
 
 
+class PlannerContext(BaseModel):
+    title: str = Field(min_length=1, max_length=180)
+    due: date
+    priority: Priority
+
+
 class ChatRequest(BaseModel):
+    planner: list[PlannerContext] = Field(default_factory=list, max_length=5)
     message: str = Field(min_length=1, max_length=4000)
-    history: list[ChatMessage] = Field(default_factory=list)
+    history: list[ChatMessage] = Field(default_factory=list, max_length=10)
+    memories: list[Annotated[str, Field(max_length=300)]] = Field(
+        default_factory=list, max_length=30
+    )
 
 
 class ChatResponse(BaseModel):
@@ -240,8 +294,11 @@ class ChatResponse(BaseModel):
 # BASIC ROUTES
 # --------------------------------------------------
 
+
 @app.get("/")
-def root() -> dict[str, str]:
+def root():
+    if (WEB_DIST / "index.html").exists():
+        return FileResponse(WEB_DIST / "index.html")
     return {"name": "AURA API", "status": "running"}
 
 
@@ -254,244 +311,211 @@ def health_check() -> dict[str, str]:
 # STUDENT REGISTRATION
 # --------------------------------------------------
 
-@app.post("/auth/register")
-def register_student(request: RegisterRequest):
-    email = normalize_email(str(request.email))
+# Keep short-lived limits bounded in this single-worker deployment.
+_rate_lock = Lock()
+_rate_windows = OrderedDict()
 
-    if not validate_university_email(email):
+
+def rate_limit(key, count, seconds):
+    now = time.monotonic()
+    with _rate_lock:
+        hits = _rate_windows.setdefault(key, deque())
+        _rate_windows.move_to_end(key)
+        while hits and hits[0] <= now - seconds:
+            hits.popleft()
+        if len(hits) >= count:
+            raise HTTPException(429, "Please wait before trying again.")
+        hits.append(now)
+        if len(_rate_windows) > 10000:
+            _rate_windows.popitem(last=False)
+
+
+def client_ip(req):
+    return req.client.host if req.client else "local"
+
+
+def digest(email, purpose, value):
+    return hmac.new(
+        get_session_secret(), f"{email}|{purpose}|{value}".encode(), hashlib.sha256
+    ).hexdigest()
+
+
+def deliver_code(email, code, purpose):
+    host = os.getenv("SMTP_HOST")
+    if not host:
+        if os.getenv("AURA_DEV_MODE", "").lower() == "true":
+            logger.info("Local %s code for %s: %s", purpose, email, code)
+            return
         raise HTTPException(
-            status_code=400,
-            detail="Please use your university email address.",
+            503, "Email delivery is unavailable. You can use the demo workspace."
         )
-
-    db = SessionLocal()
-
+    if not os.getenv("SMTP_FROM"):
+        raise HTTPException(
+            503, "Email delivery is unavailable. Check the sender configuration."
+        )
+    msg = EmailMessage()
+    msg["From"] = os.environ["SMTP_FROM"]
+    msg["To"] = email
+    msg["Subject"] = (
+        "Your AURA "
+        + ("verification" if purpose == "signup" else "password reset")
+        + " code"
+    )
+    msg.set_content(f"Your AURA code is {code}. It expires in 10 minutes.")
+    port = int(os.getenv("SMTP_PORT", "587"))
     try:
-        existing = db.query(Student).filter(Student.email == email).first()
-
-        if existing and existing.is_verified:
-            raise HTTPException(
-                status_code=409,
-                detail="An account with this email already exists.",
+        if port == 465:
+            smtp = smtplib.SMTP_SSL(
+                host, port, timeout=12, context=ssl.create_default_context()
             )
+        else:
+            smtp = smtplib.SMTP(host, port, timeout=12)
+        with smtp:
+            if port != 465:
+                smtp.starttls(context=ssl.create_default_context())
+            if os.getenv("SMTP_USER"):
+                smtp.login(os.environ["SMTP_USER"], os.environ["SMTP_PASSWORD"])
+            smtp.send_message(msg)
+    except (OSError, smtplib.SMTPException) as exc:
+        raise HTTPException(
+            503, "Email delivery is temporarily unavailable. Try again later."
+        ) from exc
 
-        # Remove previous verification codes for this email.
-        db.query(EmailVerification).filter(
-            EmailVerification.email == email
-        ).delete()
 
-        code = f"{secrets.randbelow(1000000):06d}"
-
-        verification = EmailVerification(
+def issue_code(db, email, purpose):
+    now = int(time.time())
+    record = db.get(Challenge, (email, purpose))
+    if record and now - record.created < 60:
+        raise HTTPException(429, "Please wait a minute before requesting another code.")
+    code = f"{secrets.randbelow(1000000):06d}"
+    db.merge(
+        Challenge(
             email=email,
-            code_hash=hash_code(code),
-            expires_at=datetime.now(timezone.utc) + timedelta(minutes=10),
+            purpose=purpose,
+            digest=digest(email, purpose, code),
+            created=now,
             attempts=0,
         )
+    )
+    db.flush()
+    deliver_code(email, code, purpose)
+    db.commit()
 
-        db.add(verification)
 
-        if not existing:
-            db.add(Student(email=email))
-
+def consume(db, email, purpose, value):
+    target = (
+        Challenge.email == email,
+        Challenge.purpose == purpose,
+        Challenge.created >= int(time.time()) - 600,
+        Challenge.attempts < 5,
+    )
+    removed = db.execute(
+        delete(Challenge).where(
+            *target, Challenge.digest == digest(email, purpose, value)
+        )
+    )
+    if removed.rowcount != 1:
+        db.execute(
+            update(Challenge).where(*target).values(attempts=Challenge.attempts + 1)
+        )
         db.commit()
+        raise HTTPException(
+            400, "Invalid or expired code. Request another to continue."
+        )
 
-                # DEVELOPMENT ONLY. Replace with real email delivery before launch.
-        if os.getenv("AURA_DEV_MODE", "true").lower() == "true":
-            logger.info("DEV verification code for %s: %s", email, code)
-            with open("/tmp/aura-verification.log", "a", encoding="utf-8") as log_file:
-                log_file.write(f"DEV verification code for {email}: {code}\n")
 
-        return {
-            "message": "If this address is eligible, a verification code will be sent.",
-            "development_mode": os.getenv("AURA_DEV_MODE", "true").lower() == "true",
-        }
-
-    finally:
-        db.close()
+@app.post("/auth/register")
+def register_student(request: RegisterRequest, req: Request):
+    email = normalize_email(str(request.email))
+    rate_limit(("register", client_ip(req)), 12, 3600)
+    if not validate_university_email(email):
+        raise HTTPException(400, "Please use your university email address.")
+    with SessionLocal() as db:
+        student = db.query(Student).filter_by(email=email).first()
+        if student and student.password_hash:
+            raise HTTPException(409, "This account already exists. Try signing in.")
+        if not student:
+            db.add(Student(email=email))
+        try:
+            issue_code(db, email, "signup")
+        except IntegrityError:
+            raise HTTPException(
+                409, "A code was just requested. Please try again shortly."
+            )
+    return {"message": "Check your email for a verification code."}
 
 
 @app.post("/auth/verify")
 def verify_email(request: VerifyRequest):
     email = normalize_email(str(request.email))
-
-    db = SessionLocal()
-
-    try:
-        verification = (
-            db.query(EmailVerification)
-            .filter(EmailVerification.email == email)
-            .order_by(EmailVerification.id.desc())
-            .first()
+    with SessionLocal() as db:
+        consume(db, email, "signup", request.code)
+        ticket = secrets.token_urlsafe(32)
+        db.merge(
+            Challenge(
+                email=email,
+                purpose="password",
+                digest=digest(email, "password", ticket),
+                created=int(time.time()),
+                attempts=0,
+            )
         )
-
-        if not verification:
-            raise HTTPException(status_code=400, detail="Invalid or expired code.")
-
-        now = datetime.now(timezone.utc)
-        expiry = verification.expires_at
-
-        if expiry.tzinfo is None:
-            expiry = expiry.replace(tzinfo=timezone.utc)
-
-        if now > expiry or verification.attempts >= 5:
-            raise HTTPException(status_code=400, detail="Invalid or expired code.")
-
-        if not secrets.compare_digest(
-            verification.code_hash,
-            hash_code(request.code),
-        ):
-            verification.attempts += 1
-            db.commit()
-            raise HTTPException(status_code=400, detail="Invalid or expired code.")
-
-        student = db.query(Student).filter(Student.email == email).first()
-
-        if not student:
-            raise HTTPException(status_code=404, detail="Registration not found.")
-
-        student.is_verified = True
-        db.delete(verification)
         db.commit()
-
-        return {"message": "Email verified successfully. Create your AURA password."}
-
-    finally:
-        db.close()
+    return {"message": "Email verified. Create your password.", "ticket": ticket}
 
 
 @app.post("/auth/complete-registration")
 def complete_registration(request: CompleteRegistrationRequest):
     email = normalize_email(str(request.email))
-
-    db = SessionLocal()
-
-    try:
-        student = db.query(Student).filter(Student.email == email).first()
-
-        if not student or not student.is_verified:
-            raise HTTPException(
-                status_code=403,
-                detail="Please verify your university email first.",
-            )
-
-        if student.password_hash:
-            raise HTTPException(
-                status_code=409,
-                detail="An account already exists.",
-            )
-
-        student.password_hash = password_hash.hash(request.password)
-        db.commit()
-
-        return {
-            "message": "AURA account created successfully.",
-            "student_id": student.id,
-        }
-
-    finally:
-        db.close()
-
-
-# --------------------------------------------------
-# PASSWORD RESET
-# --------------------------------------------------
-
-@app.post("/auth/forgot-password")
-def forgot_password(request: ForgotPasswordRequest):
-    email = normalize_email(str(request.email))
-    db = SessionLocal()
-
-    try:
-        student = db.query(Student).filter(Student.email == email).first()
-
-        # Always return the same message to avoid exposing registered emails.
-        generic_response = {
-            "message": "If an eligible account exists, a password reset code will be issued."
-        }
-
-        if not student or not student.is_verified or not student.password_hash:
-            return generic_response
-
-        # Replace any previous code for this email.
-        db.query(EmailVerification).filter(
-            EmailVerification.email == email
-        ).delete()
-
-        code = f"{secrets.randbelow(1000000):06d}"
-        db.add(
-            EmailVerification(
-                email=email,
-                code_hash=hash_code(code),
-                expires_at=datetime.now(timezone.utc) + timedelta(minutes=10),
-                attempts=0,
+    with SessionLocal() as db:
+        consume(db, email, "password", request.ticket)
+        changed = db.execute(
+            update(Student)
+            .where(Student.email == email, Student.password_hash.is_(None))
+            .values(
+                is_verified=True, password_hash=password_hash.hash(request.password)
             )
         )
+        if not changed.rowcount:
+            raise HTTPException(409, "This account already exists. Try signing in.")
         db.commit()
+    return {"message": "Your account is ready."}
 
-        # Development only: this logs the code in the backend terminal.
-        # A real email provider must be configured before production.
-        if os.getenv("AURA_DEV_MODE", "true").lower() == "true":
-            logger.info("DEV password reset code for %s: %s", email, code)
 
-        return generic_response
-    finally:
-        db.close()
+@app.post("/auth/forgot-password")
+def forgot_password(request: ForgotPasswordRequest, req: Request):
+    email = normalize_email(str(request.email))
+    rate_limit(("recover", client_ip(req)), 12, 3600)
+    with SessionLocal() as db:
+        student = db.query(Student).filter_by(email=email).first()
+        if student and student.is_verified and student.password_hash:
+            try:
+                issue_code(db, email, "reset")
+            except HTTPException as exc:
+                if exc.status_code != 429:
+                    raise
+            except IntegrityError:
+                db.rollback()
+    return {"message": "If you have an account, check your email for a reset code."}
 
 
 @app.post("/auth/reset-password")
 def reset_password(request: ResetPasswordRequest):
     email = normalize_email(str(request.email))
-    db = SessionLocal()
-
-    try:
-        student = db.query(Student).filter(Student.email == email).first()
-        verification = (
-            db.query(EmailVerification)
-            .filter(EmailVerification.email == email)
-            .order_by(EmailVerification.id.desc())
-            .first()
+    with SessionLocal() as db:
+        consume(db, email, "reset", request.code)
+        db.execute(
+            update(Student)
+            .where(Student.email == email)
+            .values(password_hash=password_hash.hash(request.new_password))
         )
-
-        if (
-            not student
-            or not student.is_verified
-            or not student.password_hash
-            or not verification
-        ):
-            raise HTTPException(status_code=400, detail="Invalid or expired reset code.")
-
-        expiry = verification.expires_at
-        if expiry.tzinfo is None:
-            expiry = expiry.replace(tzinfo=timezone.utc)
-
-        if (
-            datetime.now(timezone.utc) > expiry
-            or verification.attempts >= 5
-            or not secrets.compare_digest(
-                verification.code_hash,
-                hash_code(request.code),
-            )
-        ):
-            verification.attempts += 1
-            db.commit()
-            raise HTTPException(status_code=400, detail="Invalid or expired reset code.")
-
-        student.password_hash = password_hash.hash(request.new_password)
-        db.delete(verification)
         db.commit()
+    return {"message": "Password updated. Sign in with your new password."}
 
-        return {"message": "Password reset successfully. Please log in with your new password."}
-    finally:
-        db.close()
-
-
-# --------------------------------------------------
-# LOGIN AND SESSION
-# --------------------------------------------------
 
 @app.post("/auth/login")
-def login_student(request: LoginRequest):
+def login_student(request: LoginRequest, req: Request):
+    rate_limit(("login", client_ip(req)), 40, 300)
     email = normalize_email(str(request.email))
     db = SessionLocal()
 
@@ -508,7 +532,7 @@ def login_student(request: LoginRequest):
         ):
             raise HTTPException(status_code=401, detail="Invalid email or password.")
 
-        access_token = create_access_token(student.id)
+        access_token = create_access_token(student)
         return {
             "access_token": access_token,
             "token_type": "bearer",
@@ -563,6 +587,7 @@ async def chat(
     request: ChatRequest,
     current_student: Student = Depends(get_current_student),
 ) -> ChatResponse:
+    rate_limit(("chat", current_student.id), 45, 3600)
     api_key = os.getenv("GEMINI_API_KEY")
 
     if not api_key:
@@ -572,7 +597,6 @@ async def chat(
         )
 
     model = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
-    client = genai.Client(api_key=api_key)
 
     conversation = []
 
@@ -584,23 +608,37 @@ async def chat(
             )
         )
 
+    context = {
+        "study_preferences": request.memories,
+        "upcoming_tasks": [task.model_dump(mode="json") for task in request.planner],
+    }
     conversation.append(
         types.Content(
             role="user",
-            parts=[types.Part.from_text(text=request.message)],
+            parts=[
+                types.Part.from_text(
+                    text="Student-selected context: "
+                    + json.dumps(context)
+                    + "\n"
+                    + request.message
+                )
+            ],
         )
     )
 
     def generate_reply():
-        return client.models.generate_content(
-            model=model,
-            contents=conversation,
-            config=types.GenerateContentConfig(
-                system_instruction=AURA_INSTRUCTIONS,
-                temperature=0.6,
-                max_output_tokens=300,
-            ),
-        )
+        with genai.Client(
+            api_key=api_key, http_options=types.HttpOptions(timeout=30000)
+        ) as client:
+            return client.models.generate_content(
+                model=model,
+                contents=conversation,
+                config=types.GenerateContentConfig(
+                    system_instruction=AURA_INSTRUCTIONS,
+                    temperature=0.6,
+                    max_output_tokens=300,
+                ),
+            )
 
     for attempt in range(2):
         try:
@@ -626,14 +664,76 @@ async def chat(
                 await asyncio.sleep(1)
                 continue
 
-            logger.exception("Gemini chat request failed")
+            logger.warning("Gemini chat request failed (status %s)", status_code)
 
             raise HTTPException(
                 status_code=502,
-                detail=f"Gemini request failed ({status_code or 'unknown error'}). Check the backend terminal.",
+                detail="The AI companion is temporarily unavailable. Try again shortly.",
             ) from error
 
     raise HTTPException(
         status_code=502,
         detail="Gemini is temporarily unavailable. Please try again.",
     )
+
+
+@app.get("/config")
+def config():
+    return {
+        "accounts": len(os.getenv("AURA_SESSION_SECRET", "")) >= 32,
+        "email": bool(
+            os.getenv("SMTP_HOST")
+            and os.getenv("SMTP_FROM")
+            or os.getenv("AURA_DEV_MODE") == "true"
+        ),
+        "gemini": bool(os.getenv("GEMINI_API_KEY")),
+    }
+
+
+@app.get("/workspace")
+def load_workspace(student: Student = Depends(get_current_student)):
+    with SessionLocal() as db:
+        row = db.get(StudyWorkspace, student.id)
+        return (
+            {"revision": row.revision, "data": row.data}
+            if row
+            else {"revision": 0, "data": None}
+        )
+
+
+@app.put("/workspace")
+def save_workspace(
+    body: SaveWorkspace, student: Student = Depends(get_current_student)
+):
+    data = body.data.model_dump(mode="json")
+    revision = body.revision + 1
+    with SessionLocal() as db:
+        if body.revision == 0:
+            db.add(StudyWorkspace(student_id=student.id, data=data, revision=1))
+        else:
+            result = db.execute(
+                update(StudyWorkspace)
+                .where(
+                    StudyWorkspace.student_id == student.id,
+                    StudyWorkspace.revision == body.revision,
+                )
+                .values(revision=revision, data=data)
+            )
+            if not result.rowcount:
+                raise HTTPException(
+                    409,
+                    "Your workspace changed in another tab. Reload it and retry your edit.",
+                )
+        try:
+            db.commit()
+        except IntegrityError:
+            raise HTTPException(
+                409,
+                "Your workspace changed in another tab. Reload it and retry your edit.",
+            )
+    return {"revision": revision}
+
+
+WEB_DIST = Path(__file__).resolve().parent.parent / "web" / "dist"
+if WEB_DIST.is_dir():
+    app.mount("/", StaticFiles(directory=WEB_DIST, html=True), name="web")
