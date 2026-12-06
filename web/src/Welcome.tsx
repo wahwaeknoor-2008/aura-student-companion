@@ -6,10 +6,12 @@ import { previousWorkspace } from "./store";
 import { validateWorkspace } from "./backup-format";
 
 export function Welcome({
+  loadingAccounts,
   talk,
   start,
   signIn,
 }: {
+  loadingAccounts: boolean;
   talk: () => void;
   start: (name: string, saved?: Workspace) => void;
   signIn?: (create: boolean) => void;
@@ -57,7 +59,20 @@ export function Welcome({
               >
                 <ArrowLeft size={15} /> Back
               </button>
-              {signIn && !deviceOnly ? (
+              {loadingAccounts && !deviceOnly ? (
+                <div className="welcome-options">
+                  <h1 id="welcome-title">Your workspace</h1>
+                  <p className="form-note" role="status">
+                    Checking account options…
+                  </p>
+                  <button
+                    className="secondary"
+                    onClick={() => setDeviceOnly(true)}
+                  >
+                    Use on this device only
+                  </button>
+                </div>
+              ) : signIn && !deviceOnly ? (
                 <div className="welcome-options">
                   <h1 id="welcome-title">Your workspace</h1>
                   <p className="form-note">

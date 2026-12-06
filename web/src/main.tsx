@@ -290,7 +290,7 @@ function App() {
     go("Overview");
     notice("You’ve signed out of your account.");
   };
-  if (store.loading || (!w.name && store.loadingConfig && page !== "Ask AURA"))
+  if (store.loading)
     return (
       <div className="loading">
         <Mark />
@@ -314,6 +314,7 @@ function App() {
     return (
       <>
         <Welcome
+          loadingAccounts={store.loadingConfig}
           talk={() => go("Ask AURA")}
           start={store.startWorkspace}
           signIn={

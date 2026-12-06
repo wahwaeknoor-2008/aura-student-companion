@@ -22,10 +22,10 @@ MODEL_URL = (
     "https://huggingface.co/unsloth/Qwen3-0.6B-GGUF/resolve/"
     "50968a4468ef4233ed78cd7c3de230dd1d61a56b/Qwen3-0.6B-Q4_K_M.gguf"
 )
-STUDY_SHA = "b139949c5bd74937ad8ed8c8cf3d9ffb1e99c866c823204dc42c0d91fa181897"
+STUDY_SHA = "b6afc9f02da55f66c086ac00bc4483b7bb89bbfad87fc93602d359151362bf2d"
 STUDY_URL = (
     "https://huggingface.co/unsloth/Qwen3-1.7B-GGUF/resolve/"
-    "d7f544eead698dbd1f15126ef60b45a1e1933222/Qwen3-1.7B-Q4_K_M.gguf"
+    "d7f544eead698dbd1f15126ef60b45a1e1933222/Qwen3-1.7B-Q3_K_S.gguf"
 )
 CONTEXT = 3072
 ANSWER = 320
@@ -81,7 +81,7 @@ def open_model(path):
         n_ctx=CONTEXT,
         n_threads=1,
         n_threads_batch=1,
-        n_batch=96,
+        n_batch=32,
         n_gpu_layers=0,
         verbose=False,
     )
