@@ -1,0 +1,23 @@
+services:
+  - type: web
+    name: aura-student-companion
+    runtime: python
+    plan: starter
+    buildCommand: pip install -r backend/requirements.txt && npm ci --prefix web && npm run build --prefix web
+    startCommand: uvicorn backend.main:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /health
+    disk:
+      name: aura-data
+      mountPath: /var/data
+      sizeGB: 1
+    envVars:
+      - key: DATABASE_URL
+        value: sqlite:////var/data/aura.db
+      - key: AURA_SESSION_SECRET
+        generateValue: true
+      - key: AURA_DEV_MODE
+        value: "false"
+      - key: PYTHON_VERSION
+        value: 3.12.10
+      - key: NODE_VERSION
+        value: 22.14.0
