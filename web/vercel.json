@@ -46,7 +46,8 @@
   ],
   "functions": {
     "api/cloud.py": {
-      "maxDuration": 240
+      "maxDuration": 240,
+      "excludeFiles": "{**/public/**,**/dist/**,**/node_modules/**}"
     }
   },
   "build": {
