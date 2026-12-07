@@ -7,13 +7,12 @@ import {
   Play,
   RotateCcw,
   Timer,
-  Volume2,
-  VolumeX,
 } from "lucide-react";
 import { Change, read } from "./store";
 import { day, duration, uid, Workspace } from "./model";
 import { Empty, Modal, StarField } from "./ui";
 import { Planet } from "./Planet";
+import { FocusAudio } from "./FocusAudio";
 
 type TimerState = {
   id: string;
@@ -127,58 +126,11 @@ export const clock = (seconds: number) =>
   String(Math.floor(seconds / 60)).padStart(2, "0") +
   ":" +
   String(seconds % 60).padStart(2, "0");
-function useAmbience() {
-  const ctx = useRef<AudioContext | null>(null);
-  const [on, setOn] = useState(false);
-  function stop() {
-    ctx.current?.close().catch(() => {});
-    ctx.current = null;
-    setOn(false);
-  }
-  async function toggle() {
-    if (ctx.current) {
-      stop();
-      return;
-    }
-    const ac = new AudioContext();
-    ctx.current = ac;
-    try {
-      await ac.resume();
-      const n = ac.sampleRate * 4,
-        b = ac.createBuffer(1, n, ac.sampleRate),
-        data = b.getChannelData(0);
-      let prev = 0;
-      for (let i = 0; i < n; i++) {
-        prev = (prev + (Math.random() * 2 - 1) * 0.03) / 1.03;
-        data[i] = prev;
-      }
-      const src = ac.createBufferSource();
-      src.buffer = b;
-      src.loop = true;
-      const gain = ac.createGain();
-      gain.gain.value = 0.55;
-      src.connect(gain);
-      gain.connect(ac.destination);
-      src.start();
-      setOn(true);
-    } catch {
-      stop();
-    }
-  }
-  useEffect(
-    () => () => {
-      ctx.current?.close().catch(() => {});
-    },
-    [],
-  );
-  return { on, toggle };
-}
 export function FocusPage({ w, focus }: { w: Workspace; focus: Focus }) {
   const [mins, setMins] = useState(w.focusMinutes),
     [task, setTask] = useState(""),
     [end, setEnd] = useState(false);
-  const ambient = useAmbience(),
-    t = focus.timer;
+  const t = focus.timer;
   return (
     <>
       <div className="page-heading">
@@ -187,115 +139,120 @@ export function FocusPage({ w, focus }: { w: Workspace; focus: Focus }) {
           <p>Choose one thing to work on and give it your full attention.</p>
         </div>
       </div>
-      <section className="studio panel">
-        <StarField />
-        <Planet reduced={w.reducedMotion} />
-        <div className="studio-content">
-          <div className="kicker">
-            <span className="live-dot" />
-            {t
-              ? focus.left === 0
-                ? "Session complete"
-                : t.end
-                  ? "Session in progress"
-                  : "Session paused"
-              : "Focus timer"}
-          </div>
-          <div className="timer-numbers" aria-label="Time remaining">
-            {Array.from(clock(t ? focus.left : mins * 60), (digit, i) => (
-              <span
-                className={digit === ":" ? "clock-colon" : "clock-digit"}
-                key={i}
-              >
-                <i key={digit}>{digit}</i>
-              </span>
-            ))}
-          </div>
-          <p>
-            {t
-              ? t.task || "Open focus session"
-              : "Settle into a distraction-free study session."}
-          </p>
-          {!t && (
-            <>
-              <label className="studio-label">
-                Duration
-                <select
-                  aria-label="Session duration"
-                  value={mins}
-                  onChange={(e) => setMins(+e.target.value)}
+      <div className="focus-console">
+        <section className="studio panel">
+          <StarField />
+          <Planet reduced={w.reducedMotion} />
+          <div className="studio-content">
+            <div className="kicker">
+              <span className="live-dot" />
+              {t
+                ? focus.left === 0
+                  ? "Session complete"
+                  : t.end
+                    ? "Session in progress"
+                    : "Session paused"
+                : "Focus timer"}
+            </div>
+            <div className="timer-numbers" aria-label="Time remaining">
+              {Array.from(clock(t ? focus.left : mins * 60), (digit, i) => (
+                <span
+                  className={digit === ":" ? "clock-colon" : "clock-digit"}
+                  key={i}
                 >
-                  {Array.from(new Set([1, 15, 25, 45, 50, 60, w.focusMinutes]))
-                    .sort((a, b) => a - b)
-                    .map((m) => (
-                      <option key={m} value={m}>
-                        {m} minutes
-                      </option>
-                    ))}
-                </select>
-              </label>
-              <label className="studio-label">
-                Focus task
-                <select
-                  aria-label="Focus task"
-                  value={task}
-                  onChange={(e) => setTask(e.target.value)}
-                >
-                  <option value="">Open focus session</option>
-                  {w.tasks
-                    .filter((t) => !t.done)
-                    .map((t) => (
-                      <option key={t.id} value={t.title}>
-                        {t.title}
-                      </option>
-                    ))}
-                </select>
-              </label>
-            </>
-          )}
-          <div className="inline wrap studio-buttons">
-            {!t ? (
-              <button
-                className="hero-btn"
-                onClick={() => focus.start(mins, task)}
-              >
-                <Play fill="currentColor" size={13} />
-                Start session
-              </button>
-            ) : focus.left > 0 ? (
+                  <i key={digit}>{digit}</i>
+                </span>
+              ))}
+            </div>
+            <p>
+              {t
+                ? t.task || "Open focus session"
+                : "Settle into a distraction-free study session."}
+            </p>
+            {!t && (
               <>
-                <button className="hero-btn" onClick={focus.pause}>
-                  {t.end ? <Pause size={15} /> : <Play size={15} />}{" "}
-                  {t.end ? "Pause" : "Resume"}
-                </button>
-                <button className="secondary" onClick={() => setEnd(true)}>
-                  End session
-                </button>
+                <label className="studio-label">
+                  Duration
+                  <select
+                    aria-label="Session duration"
+                    value={mins}
+                    onChange={(e) => setMins(+e.target.value)}
+                  >
+                    {Array.from(
+                      new Set([1, 15, 25, 45, 50, 60, w.focusMinutes]),
+                    )
+                      .sort((a, b) => a - b)
+                      .map((m) => (
+                        <option key={m} value={m}>
+                          {m} minutes
+                        </option>
+                      ))}
+                  </select>
+                </label>
+                <label className="studio-label">
+                  Focus task
+                  <select
+                    aria-label="Focus task"
+                    value={task}
+                    onChange={(e) => setTask(e.target.value)}
+                  >
+                    <option value="">Open focus session</option>
+                    {w.tasks
+                      .filter((t) => !t.done)
+                      .map((t) => (
+                        <option key={t.id} value={t.title}>
+                          {t.title}
+                        </option>
+                      ))}
+                  </select>
+                </label>
               </>
-            ) : (
-              <button
-                className="hero-btn"
-                disabled={focus.settling}
-                onClick={focus.finish}
-              >
-                <Check size={16} />
-                Save session
-              </button>
             )}
-            <button
-              className="sound"
-              aria-pressed={ambient.on}
-              aria-label={
-                ambient.on ? "Mute ambient sound" : "Play ambient sound"
-              }
-              title={ambient.on ? "Mute ambient sound" : "Play ambient sound"}
-              onClick={ambient.toggle}
-            >
-              {ambient.on ? <Volume2 size={18} /> : <VolumeX size={18} />}
-            </button>
+            <div className="inline wrap studio-buttons">
+              {!t ? (
+                <button
+                  className="hero-btn"
+                  onClick={() => focus.start(mins, task)}
+                >
+                  <Play fill="currentColor" size={13} />
+                  Start session
+                </button>
+              ) : focus.left > 0 ? (
+                <>
+                  <button className="hero-btn" onClick={focus.pause}>
+                    {t.end ? <Pause size={15} /> : <Play size={15} />}{" "}
+                    {t.end ? "Pause" : "Resume"}
+                  </button>
+                  <button className="secondary" onClick={() => setEnd(true)}>
+                    End session
+                  </button>
+                </>
+              ) : (
+                <button
+                  className="hero-btn"
+                  disabled={focus.settling}
+                  onClick={focus.finish}
+                >
+                  <Check size={16} />
+                  Save session
+                </button>
+              )}
+            </div>
           </div>
-        </div>
-      </section>
+        </section>
+        <FocusAudio
+          sessionId={t?.id}
+          phase={
+            !t
+              ? "idle"
+              : focus.left === 0
+                ? "finished"
+                : t.end
+                  ? "running"
+                  : "paused"
+          }
+        />
+      </div>
       <section className="panel">
         <div className="card-head">
           <h2>

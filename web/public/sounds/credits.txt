@@ -1,0 +1,32 @@
+AURA focus timer audio
+
+The six classical tracks are piano renditions of public-domain compositions and
+scores. AURA rendered the notes with Alexander Holm’s Salamander Grand Piano V2
+samples, distributed by Tone.js under Creative Commons Attribution 3.0. The
+samples were pitch-shifted, mixed, level-adjusted and encoded as MP3.
+Samples: https://github.com/Tonejs/audio/tree/master/salamander
+License: https://creativecommons.org/licenses/by/3.0/
+
+Public-domain score editions from the Mutopia Project:
+
+J. S. Bach — Prelude in C major, BWV 846. Transcribed by Tobias Erbsland.
+https://www.mutopiaproject.org/ftp/BachJS/BWV846/wtk1-prelude1/
+
+Ludwig van Beethoven — Für Elise, WoO 59. Transcribed by Stelios Samelis.
+https://www.mutopiaproject.org/ftp/BeethovenLv/WoO59/fur_Elise_WoO59/
+
+Frédéric Chopin — Prelude in A major, Op. 28 No. 7. Transcribed by Magnus Lewis-Smith.
+https://www.mutopiaproject.org/ftp/ChopinFF/O28/Chop-28-7/
+
+W. A. Mozart — Piano Sonata in A major, K. 331, first movement, opening theme.
+Transcribed by Stelios Samelis.
+https://www.mutopiaproject.org/ftp/MozartWA/KV331/KV331_1_1_tema/
+
+Erik Satie — Gymnopédie No. 1. Transcribed by Evin Robertson.
+https://www.mutopiaproject.org/ftp/SatieE/gymnopedie_1/
+
+Robert Schumann — Of Foreign Lands and People, Op. 15 No. 1.
+Transcribed by Ying-Chun Liu.
+https://www.mutopiaproject.org/ftp/SchumannR/O15/SchumannOp15No01/
+
+The six ambient loops were synthesized for AURA.

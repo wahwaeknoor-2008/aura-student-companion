@@ -295,8 +295,7 @@ input {
   color: var(--muted);
 }
 .icon-btn,
-.bell,
-.sound {
+.bell {
   display: inline-grid;
   place-items: center;
   width: 31px;
@@ -305,8 +304,7 @@ input {
   color: var(--muted);
 }
 .icon-btn:hover,
-.bell:hover,
-.sound:hover {
+.bell:hover {
   background: #e4ecdf;
   color: var(--muted);
 }
@@ -1298,15 +1296,6 @@ input {
 }
 .studio-buttons {
   margin-top: 19px;
-}
-.sound {
-  border: 1px solid var(--line);
-  height: 36px;
-  width: 36px;
-}
-.sound[aria-pressed="true"] {
-  color: var(--ink);
-  background: var(--panel);
 }
 .history-row,
 .course-progress,
