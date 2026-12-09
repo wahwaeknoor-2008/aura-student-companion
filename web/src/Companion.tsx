@@ -1,6 +1,7 @@
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { ArrowUp, RefreshCw, Square, Trash2, Volume2 } from "lucide-react";
-import { Account, api, Config, day, rank, Workspace } from "./model";
+import { Account, api, ApiError, Config, day, rank, Workspace } from "./model";
+import type { ChatUpdate } from "./chatStream";
 import { VoiceInput } from "./VoiceInput";
 
 const StudyAnswer = lazy(() =>
@@ -15,12 +16,9 @@ const StudyAnswer = lazy(() =>
 
 type Message = { role: "user" | "assistant"; content: string };
 const ideas = [
-  { label: "Explain a topic", draft: "Help me understand " },
-  { label: "Quiz me", draft: "Quiz me on " },
-  {
-    label: "Check my work",
-    draft: "Check my reasoning. Here’s the question and my attempt: ",
-  },
+  "Why does bread rise?",
+  "Help me brainstorm a story.",
+  "Quiz me on space.",
 ];
 export function Companion({
   w,
@@ -43,13 +41,22 @@ export function Companion({
   const [sharePlanner, setSharePlanner] = useState(false);
   const scroll = useRef<HTMLDivElement>(null);
   const composer = useRef<HTMLTextAreaElement>(null);
-  const pending = useRef(false);
+  const pending = useRef<AbortController | null>(null);
+  const followReplies = useRef(true);
+  const [partial, setPartial] = useState("");
+  const [status, setStatus] = useState("");
+  useEffect(
+    () => () => {
+      pending.current?.abort();
+    },
+    [],
+  );
   const voiceSession = useRef(0);
   const liveUtterance = useRef<SpeechSynthesisUtterance | null>(null);
   useEffect(() => {
-    if (active && scroll.current)
+    if (active && scroll.current && followReplies.current)
       scroll.current.scrollTop = scroll.current.scrollHeight;
-  }, [messages, busy, active]);
+  }, [messages, busy, active, partial, status]);
   useEffect(() => {
     if (!active) setSpeaking(null);
     return () => {
@@ -87,7 +94,11 @@ export function Companion({
   }
   async function reply(history: Message[], content: string) {
     if (!content || pending.current) return;
-    pending.current = true;
+    const controller = new AbortController();
+    pending.current = controller;
+    followReplies.current = true;
+    setPartial("");
+    setStatus("Connecting to AURA…");
     setBusy(true);
     setErr("");
     setVoiceError("");
@@ -95,35 +106,63 @@ export function Companion({
     const next: Message[] = [...history, { role: "user", content }];
     setMessages(next);
     try {
-      const r = await api(
-        gemini ? "/chat" : "/tutor",
-        {
-          message: content,
-          local_date: sharePlanner ? day() : undefined,
-          history: history
-            .slice(-10)
-            .map((m) => ({ ...m, content: m.content.slice(0, 4000) })),
-          planner: sharePlanner
-            ? w.tasks
-                .filter((t) => !t.done)
-                .sort(rank)
-                .slice(0, 5)
-                .map(({ title, priority, due }) => ({ title, priority, due }))
-            : [],
-          memories: w.memoryOn ? w.memories : [],
-        },
-        gemini ? account?.token : undefined,
-      );
+      const body = {
+        message: content,
+        local_date: sharePlanner ? day() : undefined,
+        history: history
+          .slice(-10)
+          .map((m) => ({ ...m, content: m.content.slice(0, 4000) })),
+        planner: sharePlanner
+          ? w.tasks
+              .filter((t) => !t.done)
+              .sort(rank)
+              .slice(0, 5)
+              .map(({ title, priority, due }) => ({ title, priority, due }))
+          : [],
+        memories: w.memoryOn ? w.memories : [],
+      };
+      const update = (event: ChatUpdate) => {
+        if (controller.signal.aborted) return;
+        if (event.type === "delta") setPartial((text) => text + event.text);
+        else {
+          const labels = {
+            waiting:
+              "Your question is queued. AURA is finishing another reply…",
+            starting: "Starting the chat model…",
+            preparing: "Reading your question…",
+          };
+          setStatus(labels[event.stage]);
+        }
+      };
+      const options = { signal: controller.signal, update };
+      let r;
+      if (gemini) {
+        try {
+          r = await api("/chat", body, account?.token, undefined, options);
+        } catch (error) {
+          if (
+            controller.signal.aborted ||
+            (error instanceof ApiError && error.status < 500)
+          )
+            throw error;
+          setStatus("Connecting to AURA’s built-in model…");
+          r = await api("/tutor", body, undefined, undefined, options);
+        }
+      } else {
+        r = await api("/tutor", body, undefined, undefined, options);
+      }
       if (typeof r.reply !== "string" || !r.reply.trim())
         throw new Error(
           "AURA couldn’t return an answer. Try sending your question again.",
         );
+      if (controller.signal.aborted) return;
+      setPartial("");
       setMessages([...next, { role: "assistant", content: r.reply }]);
       return r.reply as string;
     } catch (e) {
-      setErr((e as Error).message);
+      if (!controller.signal.aborted) setErr((e as Error).message);
     } finally {
-      pending.current = false;
+      pending.current = null;
       setBusy(false);
     }
   }
@@ -134,7 +173,7 @@ export function Companion({
       <div className="page-heading">
         <div>
           <h1>Ask AURA</h1>
-          <p>Work through a problem or practice for an exam.</p>
+          <p>Ask a question, brainstorm an idea, or talk something through.</p>
         </div>
       </div>
       <section
@@ -150,6 +189,7 @@ export function Companion({
                 if (liveUtterance.current) window.speechSynthesis.cancel();
                 setSpeaking(null);
                 setMessages([]);
+                setPartial("");
                 setErr("");
                 setVoiceError("");
                 composer.current?.focus();
@@ -163,6 +203,11 @@ export function Companion({
         <div
           className="chat-history"
           ref={scroll}
+          onScroll={(e) => {
+            const log = e.currentTarget;
+            followReplies.current =
+              log.scrollHeight - log.scrollTop - log.clientHeight < 42;
+          }}
           role="log"
           aria-live="polite"
           aria-relevant="additions text"
@@ -195,11 +240,15 @@ export function Companion({
               )}
             </div>
           ))}
-          {busy && (
-            <p className="form-note thinking">
-              <span className="live-dot" />
-              AURA is thinking…{" "}
-              {history.length === 0 && "The first reply may take a minute."}
+          {partial && (
+            <div className="message assistant" aria-live="off">
+              <b>AURA</b>
+              <p className="streaming-answer">{partial}</p>
+            </div>
+          )}
+          {busy && !partial && (
+            <p className="form-note thinking" role="status">
+              <span className="live-dot" /> {status}
             </p>
           )}
         </div>
@@ -255,9 +304,7 @@ export function Companion({
             aria-label="Message AURA"
             maxLength={4000}
             placeholder={
-              messages.length
-                ? "Ask a follow-up…"
-                : "Type a question or paste a problem…"
+              messages.length ? "Ask a follow-up…" : "Ask AURA anything…"
             }
             value={input}
             onChange={(e) => setInput(e.target.value)}
@@ -298,16 +345,13 @@ export function Companion({
         </form>
         {!messages.length && (
           <div className="prompt-list">
-            {ideas.map(({ label, draft }) => (
+            {ideas.map((question) => (
               <button
                 className="text-button"
-                key={label}
-                onClick={() => {
-                  setInput(draft);
-                  composer.current?.focus();
-                }}
+                key={question}
+                onClick={() => reply(history, question)}
               >
-                {label}
+                {question}
               </button>
             ))}
           </div>
@@ -321,7 +365,7 @@ export function Companion({
           <summary>About this chat</summary>
           <p className="chat-note">
             {gemini
-              ? "Google Gemini processes this conversation and any study context you include."
+              ? "Google Gemini processes this conversation and any study context you include. AURA’s built-in model can also answer if Gemini is unavailable."
               : "AURA answers on its own server. Chat stays out of your saved workspace."}{" "}
             {("SpeechRecognition" in window ||
               "webkitSpeechRecognition" in window) &&

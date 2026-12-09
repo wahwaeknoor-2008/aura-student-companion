@@ -570,3 +570,8 @@
   font-size: 11px;
   text-underline-offset: 2px;
 }
+
+.streaming-answer {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}

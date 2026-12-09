@@ -1,6 +1,8 @@
-"""Guest tutoring with a pinned, open-weight Qwen model on the app server."""
+"""Conversational AI with a pinned, open-weight Qwen model on the app server."""
 
+import asyncio
 import hashlib
+import json
 import logging
 import os
 import re
@@ -9,10 +11,12 @@ import threading
 import time
 from collections import OrderedDict
 from functools import lru_cache
+from http.client import HTTPException as HTTPProtocolError
 from pathlib import Path
 from urllib.request import urlopen
 
 from fastapi import APIRouter, HTTPException, Request
+from fastapi.responses import StreamingResponse
 
 from .conversation import ChatRequest, ChatResponse
 
@@ -30,18 +34,15 @@ STUDY_URL = (
 CONTEXT = 3072
 ANSWER = 320
 SYSTEM = (
-    "You are AURA, a study partner. Answer the student's actual question using "
-    "the conversation so far. Match the language the student is using. Use plain "
-    "language, and give a concrete example when it helps. For a calculation, show "
-    "only the essential steps and check the result. For a simple equation, two or three lines usually suffice. For a quiz, ask ONE question, wait "
-    "for the student's attempt and then give feedback. If asked to review work, "
-    "explain what is correct and identify the first mistake, if any. Ask one "
-    "clarifying question when essential details are missing. Never invent course "
-    "deadlines, grades or citations. Use only the study details the student shares. "
-    "When a student wants to talk, listen before suggesting a plan. Do not diagnose "
-    "illness. For immediate danger, encourage local emergency help or someone nearby."
+    "You are AURA, a helpful general-purpose AI assistant. Answer the user's actual "
+    "question directly, in their language. Use earlier turns for follow-ups. Help "
+    "with everyday questions, creative work, code, and studying. Keep simple answers "
+    "brief. For math, check the result. For quizzes, ask one question and wait. "
+    "If facts are uncertain or need live information, say so. Never invent sources "
+    "or personal details. For emotional support, listen and do not diagnose."
 )
 model_lock = threading.Lock()
+chat_slots = threading.BoundedSemaphore(4)
 traffic_lock = threading.Lock()
 traffic = OrderedDict()
 
@@ -172,24 +173,30 @@ def prompt_tokens(model, request):
     )
 
 
-@router.post("/tutor", response_model=ChatResponse, response_model_exclude_none=True)
-def tutor(body: ChatRequest, request: Request):
-    if not body.message.strip():
-        raise HTTPException(422, "Enter a question for AURA.")
-    address = (
-        request.headers.get("x-vercel-forwarded-for") if os.getenv("VERCEL") else None
-    ) or (request.client.host if request.client else "local")
-    limit_requests(address)
-    if not model_lock.acquire(timeout=1):
-        raise HTTPException(
-            429,
-            "AURA is answering another question. Try sending yours again in a moment.",
-        )
+def generation_events(body, cancelled):
+    # A llama context can answer one request at a time. Waiting here avoids
+    # discarding a second visitor's question while the first is finishing.
+    deadline = time.monotonic() + 75
+    owns_model = model_lock.acquire(blocking=False)
     try:
+        if not owns_model:
+            yield {"type": "status", "stage": "waiting"}
+        while not owns_model:
+            if cancelled.is_set():
+                return
+            if time.monotonic() >= deadline:
+                raise HTTPException(
+                    429, "AURA is still busy. Please retry your message."
+                )
+            owns_model = model_lock.acquire(timeout=0.25)
+        if cancelled.is_set():
+            return
+        yield {"type": "status", "stage": "starting"}
         model = load_model()
+        if cancelled.is_set():
+            return
+        yield {"type": "status", "stage": "preparing"}
         tokens = prompt_tokens(model, body)
-        # For an open-ended quiz, stop when the first question is complete so
-        # the model cannot invent the student's attempt or give away the answer.
         question = body.message.lower()
         single_quiz = re.search(
             r"\b(?:quiz me|test me|ask me (?:one |a )?question)\b", question
@@ -199,32 +206,123 @@ def tutor(body: ChatRequest, request: Request):
         stops = ["<|im_end|>", "<|im_start|>", "\nStudent:", "\n**Student's answer"]
         if single_quiz:
             stops.extend(["?", "？"])
-        result = model.create_completion(
+        chunks = model.create_completion(
             prompt=tokens,
             max_tokens=ANSWER,
             temperature=0.35,
             top_p=0.9,
             stop=stops,
+            stream=True,
         )
-        reply = result["choices"][0]["text"].strip()
-        if single_quiz and reply and reply[-1] not in ".!?？。！":
-            reply += "?"
+        parts = []
+        try:
+            for chunk in chunks:
+                if cancelled.is_set():
+                    return
+                text = chunk["choices"][0]["text"]
+                if text:
+                    parts.append(text)
+                    yield {"type": "delta", "text": text}
+        finally:
+            close = getattr(chunks, "close", None)
+            if close:
+                close()
+        reply = "".join(parts).strip()
         if not reply:
             raise HTTPException(
-                503, "AURA couldn’t finish that answer. Please try again."
+                503, "AURA couldn’t finish that answer. Please retry your message."
             )
-        return ChatResponse(
-            reply=reply, model=getattr(model, "metadata", {}).get("general.name")
-        )
-    except HTTPException:
-        raise
-    except (ImportError, OSError, RuntimeError, ValueError) as error:
-        # Avoid logging messages, task titles, or other student context.
-        logging.getLogger("aura").warning(
-            "Tutor unavailable (%s)", type(error).__name__
-        )
-        raise HTTPException(
-            503, "AURA couldn’t start the study model. Please try again shortly."
-        ) from None
+        if single_quiz and reply[-1] not in ".!?？。！":
+            reply += "?"
+        yield {
+            "type": "done",
+            "reply": reply,
+            "model": getattr(model, "metadata", {}).get("general.name"),
+        }
     finally:
-        model_lock.release()
+        if owns_model:
+            model_lock.release()
+
+
+def safe_events(body, cancelled):
+    if not chat_slots.acquire(blocking=False):
+        yield {
+            "type": "error",
+            "status": 429,
+            "detail": "The chat queue is full. Please retry in a moment.",
+        }
+        return
+    try:
+        yield from generation_events(body, cancelled)
+    except HTTPException as error:
+        yield {"type": "error", "status": error.status_code, "detail": error.detail}
+    except (
+        ImportError,
+        OSError,
+        HTTPProtocolError,
+        RuntimeError,
+        ValueError,
+        MemoryError,
+    ) as error:
+        # Questions, personal context and prompts do not belong in application logs.
+        logging.getLogger("aura").warning(
+            "Chat model failed (%s)", type(error).__name__
+        )
+        yield {
+            "type": "error",
+            "status": 503,
+            "detail": "The chat model is unavailable. Please retry your message.",
+        }
+    finally:
+        chat_slots.release()
+
+
+async def event_stream(body):
+    loop = asyncio.get_running_loop()
+    events = asyncio.Queue()
+    cancelled = threading.Event()
+
+    def produce():
+        try:
+            for event in safe_events(body, cancelled):
+                if cancelled.is_set():
+                    break
+                loop.call_soon_threadsafe(events.put_nowait, event)
+        finally:
+            if not cancelled.is_set():
+                loop.call_soon_threadsafe(events.put_nowait, None)
+
+    # Keep one worker with the model for the entire turn and release the model
+    # when the browser disconnects. Only the short token events cross threads.
+    loop.run_in_executor(None, produce)
+    try:
+        while (event := await events.get()) is not None:
+            yield json.dumps(event, ensure_ascii=False) + "\n"
+    finally:
+        cancelled.set()
+
+
+@router.post("/tutor", response_model=ChatResponse, response_model_exclude_none=True)
+def tutor(body: ChatRequest, request: Request):
+    if not body.message.strip():
+        raise HTTPException(422, "Enter a question for AURA.")
+    address = (
+        request.headers.get("x-vercel-forwarded-for") if os.getenv("VERCEL") else None
+    ) or (request.client.host if request.client else "local")
+    limit_requests(address)
+    if "application/x-ndjson" in request.headers.get("accept", ""):
+        return StreamingResponse(
+            event_stream(body),
+            media_type="application/x-ndjson",
+            headers={
+                "Cache-Control": "private, no-store, no-transform",
+                "X-Accel-Buffering": "no",
+                "Vary": "Accept",
+            },
+        )
+    for event in safe_events(body, threading.Event()):
+        if event["type"] == "error":
+            raise HTTPException(event["status"], event["detail"])
+        if event["type"] == "done":
+            return ChatResponse(reply=event["reply"], model=event["model"])
+    raise HTTPException(503, "The reply was interrupted. Please retry your message.")

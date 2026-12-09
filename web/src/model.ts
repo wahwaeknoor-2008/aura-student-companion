@@ -1,3 +1,5 @@
+import { readChatStream, type ChatUpdate } from "./chatStream";
+
 export type Page =
   | "Overview"
   | "Academic planner"
@@ -148,33 +150,62 @@ export async function api(
   body?: unknown,
   token?: string,
   method?: string,
+  chat?: { signal: AbortSignal; update?: (event: ChatUpdate) => void },
 ) {
-  let response: Response;
+  const controller = new AbortController();
+  const abort = () => controller.abort();
+  if (chat?.signal.aborted) abort();
+  chat?.signal.addEventListener("abort", abort, { once: true });
+  const timeout = window.setTimeout(
+    abort,
+    path === "/tutor" ? 238000 : path === "/chat" ? 70000 : 25000,
+  );
+  const stream =
+    chat?.update && path === "/tutor" && typeof ReadableStream !== "undefined";
   try {
-    response = await fetch(base + path, {
-      method: method || (body === undefined ? "GET" : "POST"),
-      cache: "no-store",
-      headers: {
-        ...(body === undefined ? {} : { "Content-Type": "application/json" }),
-        ...(token ? { Authorization: "Bearer " + token } : {}),
-      },
-      body: body === undefined ? undefined : JSON.stringify(body),
-      signal: AbortSignal.timeout(
-        path === "/tutor" ? 235000 : path === "/chat" ? 70000 : 25000,
-      ),
-    });
-  } catch {
-    throw new Error(
-      "Could not reach AURA. Check your connection and try again.",
-    );
+    let response: Response;
+    try {
+      response = await fetch(base + path, {
+        method: method || (body === undefined ? "GET" : "POST"),
+        cache: "no-store",
+        headers: {
+          ...(body === undefined ? {} : { "Content-Type": "application/json" }),
+          ...(token ? { Authorization: "Bearer " + token } : {}),
+          ...(stream ? { Accept: "application/x-ndjson" } : {}),
+        },
+        body: body === undefined ? undefined : JSON.stringify(body),
+        signal: controller.signal,
+      });
+    } catch {
+      throw new Error(
+        "Could not reach AURA. Check your connection and try again.",
+      );
+    }
+    if (
+      response.ok &&
+      stream &&
+      response.headers.get("Content-Type")?.includes("application/x-ndjson")
+    ) {
+      return await readChatStream(response, chat.update!);
+    }
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok)
+      throw new ApiError(
+        response.status,
+        typeof data.detail === "string"
+          ? data.detail
+          : path === "/tutor" || path === "/chat"
+            ? "The chat service is unavailable. Please retry your message."
+            : "AURA could not complete that request. Please check your entries.",
+      );
+    return data;
+  } catch (error) {
+    if (controller.signal.aborted && !chat?.signal.aborted) {
+      throw new Error("AURA took too long to respond. Please try again.");
+    }
+    throw error;
+  } finally {
+    window.clearTimeout(timeout);
+    chat?.signal.removeEventListener("abort", abort);
   }
-  const data = await response.json().catch(() => ({}));
-  if (!response.ok)
-    throw new ApiError(
-      response.status,
-      typeof data.detail === "string"
-        ? data.detail
-        : "AURA could not complete that request. Please check your entries.",
-    );
-  return data;
 }
