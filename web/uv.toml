@@ -1,0 +1,13 @@
+# AURA uses text completions only. Build llama.cpp without the multimodal tools.
+[config-settings-package.llama-cpp-python]
+"cmake.define.LLAVA_BUILD" = "OFF"
+
+# The wheel otherwise ships the same Linux libraries under two directories
+# and several filenames. Keep the Python loader's .so files and the .so.0
+# names needed by the dynamic linker, all under llama_cpp/lib.
+"wheel.exclude" = [
+  "/include/**",
+  "/lib/**",
+  "/lib64/**",
+  "/llama_cpp/lib/*.so.*.*",
+]
